@@ -2,7 +2,7 @@ require "test_helper"
 
 class PurchaseTicketTest < ActiveSupport::TestCase
 
-  test "" do
+  test "Race condition" do
     event = Event.create(name: "xxx", tickets_remaining: 1)
     barrier = Concurrent::CyclicBarrier.new(2)
 

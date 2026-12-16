@@ -4,14 +4,13 @@ class PurchaseTicket
 
   class << self
     def call(event_id:, user_id:, after_read: nil)
-      event = Event.find(event_id)
-      after_read.() if after_read
-
-      raise SoldOut if event.tickets_remaining < 1
       Order.transaction do
-        Order.create!(event:, user_id:)
-        event.tickets_remaining -= 1
-        event.save!
+        nums = Event.where(id: event_id).where("tickets_remaining > 0")
+          .update_all("tickets_remaining = tickets_remaining - 1")
+        after_read.() if after_read
+
+        raise SoldOut if nums < 1
+        Order.create!(event_id:, user_id:)
       end
     end
   end

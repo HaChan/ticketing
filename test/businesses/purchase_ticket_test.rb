@@ -1,6 +1,7 @@
 require "test_helper"
 
 class PurchaseTicketTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
 
   test "Race condition" do
     event = Event.create(name: "xxx", tickets_remaining: 1)
@@ -43,5 +44,10 @@ class PurchaseTicketTest < ActiveSupport::TestCase
     rescue => e
     end
     assert_equal 0, Order.count, "Expected no order to be created"
+  end
+
+  teardown do
+    Order.delete_all
+    Event.delete_all
   end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_12_16_142712) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_075601) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -22,6 +22,19 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_16_142712) do
     t.check_constraint "tickets_remaining >= 0", name: "tickets_remaining_non_negative"
   end
 
+  create_table "order_keys", force: :cascade do |t|
+    t.string "key"
+    t.integer "user_id", null: false
+    t.bigint "order_id"
+    t.jsonb "order_params"
+    t.integer "response_status"
+    t.jsonb "response_body"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["order_id"], name: "index_order_keys_on_order_id"
+    t.index ["user_id", "key"], name: "index_order_keys_on_user_id_and_key", unique: true
+  end
+
   create_table "orders", force: :cascade do |t|
     t.bigint "event_id", null: false
     t.bigint "user_id", null: false
@@ -31,5 +44,6 @@ ActiveRecord::Schema[8.0].define(version: 2026_12_16_142712) do
     t.index ["user_id"], name: "index_orders_on_user_id"
   end
 
+  add_foreign_key "order_keys", "orders"
   add_foreign_key "orders", "events"
 end

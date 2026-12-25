@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_075601) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_164228) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -40,8 +40,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_075601) do
     t.bigint "user_id", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "status", default: "pending", null: false
+    t.bigint "amount_cents", default: 0, null: false
     t.index ["event_id"], name: "index_orders_on_event_id"
     t.index ["user_id"], name: "index_orders_on_user_id"
+    t.check_constraint "amount_cents >= 0", name: "orders_amount_cents_non_negative"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'paid'::character varying, 'refunded'::character varying]::text[])", name: "orders_status_check"
   end
 
   add_foreign_key "order_keys", "orders"

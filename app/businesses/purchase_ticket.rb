@@ -10,7 +10,7 @@ class PurchaseTicket
         after_read.() if after_read
 
         raise SoldOut if nums < 1
-        Order.create!(event_id:, user_id:)
+        Order.create!(event_id:, user_id:, status: "paid")
       end
     end
   end

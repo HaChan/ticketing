@@ -5,6 +5,7 @@
 ## Table of contents
 
 - [Comparison](#comparison)
+- [Final pick](#final-pick)
 - [Migration notes](#migration-notes)
   - [Partial index and prepared statements](#partial-index-and-prepared-statements)
 - [Base Line](#base-line)
@@ -43,10 +44,29 @@ What changed:
 
 Not quite like for like: the baseline used the range from `30.days.ago` (17:31) without `BUFFERS`; variant 2 starts at midnight (`beginning_of_day`), 7,561 rows kept vs 7,388.
 
+## Final pick
+
+Applied by `db/migrate/20261226094612_remove_redundant_order_indexes.rb`.
+
+Kept:
+- **`orders_paid_event_created_cov`**: the report index, an Index Only Scan.
+- **`index_orders_on_event_id_and_created_at`**: `Event has_many :orders`, so `event.orders` and any query that doesn't filter on paid need an index that isn't partial.
+
+Dropped:
+- **`index_orders_on_event_id`**: `(event_id, created_at)` serves lookups on `event_id` alone (leftmost prefix).
+- **`orders_paid_event_created`**: the covering index serves everything it did.
+
+Checked after the migration:
+- `bin/rails test`: 10 runs, 0 failures.
+- `db:rollback` restores both indexes.
+- `Order…explain` from Rails still shows `Index Only Scan using orders_paid_event_created_cov`.
+
+Indexes on `orders` before: 6. After: 4 (pkey, `user_id`, `(event_id, created_at)`, covering). Each insert now updates two fewer indexes.
+
 ## Migration notes
 
 - `db/migrate/20261225194052_add_event_id_and_created_at_index_to_orders.rb` runs a plain `CREATE INDEX`, which **blocks writes** to `orders` while it builds. On a live table use `disable_ddl_transaction!` and `add_index …, algorithm: :concurrently`: slower, but inserts keep working.
-- `index_orders_on_event_id` is now **redundant**: `(event_id, created_at)` serves `event_id`-only lookups too (leftmost prefix). Drop it once the final index is picked, so each insert updates one less index.
+- `index_orders_on_event_id` is now **redundant**: `(event_id, created_at)` serves `event_id`-only lookups too (leftmost prefix). Dropped in the [final pick](#final-pick).
 - Try variants in `bin/rails dbconsole` with `CREATE INDEX` / `DROP INDEX`; only the winner needs a migration.
 - `db/migrate/20261226084719_add_partial_index_on_status_paid_with_event_id_and_created_at_to_orders.rb` first failed: Rails names an index from the table and columns only and ignores `where:`, so it got `index_orders_on_event_id_and_created_at`, the name variant 2 already uses. Fixed with `name: "orders_paid_event_created"`.
 - `db/migrate/20261226092300_add_paid_event_created_cov_index_to_orders.rb` is a new migration, not an edit of variant 3's: applied migrations are history, and Rails won't run an edited one again. It gets an explicit `name:` for the same reason. Ran `VACUUM ANALYZE orders` before measuring.

@@ -15,6 +15,8 @@
 - [Index lab: users orders, newest first](#index-lab-users-orders-newest-first)
   - [Pagination comparison](#pagination-comparison)
   - [Base Line](#base-line-1)
+  - [Added index (user_id, created_at DESC, id DESC)](#added-index-user_id-created_at-desc-id-desc)
+  - [Final indexes: page by offset](#final-indexes-page-by-offset)
 
 ## Comparison
 
@@ -711,22 +713,52 @@ Checked before measuring:
 - Walking every page by cursor returns all 21,536 orders in sort order.
 - Two orders with the same `created_at` split correctly across a page boundary.
 
-| Variant | Query | Plan | Rows read | Removed by filter | Sort keeps | Heap blocks | Median |
+| Variant | Query | Plan | Rows read | Removed by filter | Sort keeps | Buffers | Median |
 |---|---|---|---|---|---|---|---|
-| Baseline: `(user_id)` | Offset page 1 | Bitmap Heap Scan → top-N sort | 21,536 | 0 | 10 rows, 27 kB | 9,689 | 26.0 ms |
-| Baseline: `(user_id)` | Offset page 1000 (`OFFSET 9990`) | Bitmap Heap Scan → top-N sort | 21,536 | 0 | 10,000 rows, 2.9 MB | 9,689 | 41.5 ms |
-| Baseline: `(user_id)` | Cursor, first page | Bitmap Heap Scan → top-N sort | 21,536 | 0 | 10 rows, 27 kB | 9,689 | 29.8 ms |
-| Baseline: `(user_id)` | Cursor after row 10,000 | Bitmap Heap Scan → top-N sort | 21,536 | 10,000 (the cursor condition) | 10 rows, 27 kB | 9,689 | 26.8 ms |
-| Baseline: `(user_id)` | Cold user: offset page 1 | Bitmap Heap Scan → quicksort | 4 | 0 | 4 rows | 4 | 0.066 ms |
-| Baseline: `(user_id)` | Cold user: cursor, first page | Bitmap Heap Scan → quicksort | 4 | 0 | 4 rows | 4 | 0.069 ms |
+| Baseline: `(user_id)` | Offset page 1 | Bitmap Heap Scan → top-N sort | 21,536 | 0 | 10 rows, 27 kB | 9,708 | 26.0 ms |
+| Baseline: `(user_id)` | Offset page 1000 (`OFFSET 9990`) | Bitmap Heap Scan → top-N sort | 21,536 | 0 | 10,000 rows, 2.9 MB | 9,708 | 41.5 ms |
+| Baseline: `(user_id)` | Cursor, first page | Bitmap Heap Scan → top-N sort | 21,536 | 0 | 10 rows, 27 kB | 9,708 | 29.8 ms |
+| Baseline: `(user_id)` | Cursor after row 10,000 | Bitmap Heap Scan → top-N sort | 21,536 | 10,000 (the cursor condition) | 10 rows, 27 kB | 9,708 | 26.8 ms |
+| Baseline: `(user_id)` | Cold user: offset page 1 | Bitmap Heap Scan → quicksort | 4 | 0 | 4 rows | 7 | 0.066 ms |
+| Baseline: `(user_id)` | Cold user: cursor, first page | Bitmap Heap Scan → quicksort | 4 | 0 | 4 rows | 7 | 0.069 ms |
+| `(user_id, created_at DESC, id DESC)` | Offset page 1 | **Index Scan**, no sort | 10 | 0 | none | 13 | **0.053 ms** |
+| `(user_id, created_at DESC, id DESC)` | Offset page 1000 (planner's choice) | Bitmap Heap Scan on `(user_id)` → top-N sort | 21,536 | 0 | 10,000 rows, 2.9 MB | 9,708 | 29.6 ms |
+| `(user_id, created_at DESC, id DESC)` | Offset page 1000, index path forced | Index Scan, no sort | 10,000 | 0 | none | 10,052 | 9.2 ms |
+| `(user_id, created_at DESC, id DESC)` | Cursor, first page | **Index Scan**, no sort | 10 | 0 | none | 13 | **0.049 ms** |
+| `(user_id, created_at DESC, id DESC)` | Cursor after row 10,000 | **Index Scan**, cursor in `Index Cond` | 10 | 0 | none | 13 | **0.052 ms** |
+| `(user_id, created_at DESC, id DESC)` | Cold user: offset page 1 | Index Scan | 4 | 0 | none | 7 | 0.039 ms |
+| `(user_id, created_at DESC, id DESC)` | Cold user: cursor, first page | Index Scan | 4 | 0 | none | 7 | 0.041 ms |
+| Final indexes (`(user_id)` dropped) | Offset page 1 | **Index Scan**, no sort | 10 | 0 | none | 13 | **0.051 ms** |
+| Final indexes (`(user_id)` dropped) | Offset page 1000 (`OFFSET 9990`) | Bitmap Heap Scan on `orders_user_created_id_desc` → top-N sort | 21,536 | 0 | 10,000 rows, 2.9 MB | 9,798 | 31.4 ms |
+| Final indexes (`(user_id)` dropped) | Cold user: offset page 1 | Index Scan | 4 | 0 | none | 7 | 0.041 ms |
 
 What it shows:
 - **Every hot-user query reads all 21,536 of the user's orders,** 9,689 table pages. The index finds the user's rows but doesn't hold them in `created_at` order, so Postgres must fetch them all and sort before it knows which 10 come first.
 - **Deeper `OFFSET` costs more sort work:** the top-N sort keeps `OFFSET + LIMIT` rows, 10,000 rows (2.9 MB) on page 1000 instead of 10 (27 kB), and the query is about 1.6× slower.
 - **The cursor doesn't help yet.** With only `(user_id)`, `(created_at, id) < (…)` is a Filter checked after each row is fetched, so it throws away 10,000 rows instead of skipping them. The win needs an index in the same order as the `ORDER BY`.
 - **The cold user is fast either way;** 4 rows cost nothing to sort.
-- **Next:** `(user_id, created_at DESC, id DESC)`. The first page should read about 10 index entries and no sort. Deep `OFFSET` should still walk 10,000 entries; the cursor should start right at its position.
 
+With `(user_id, created_at DESC, id DESC)`, added by `db/migrate/20261226172001_add_user_id_created_order_id_desc_index_to_orders.rb`:
+- **The first page reads 10 entries and stops:** the index is already in `ORDER BY` order, so the `Limit` ends the scan after 10 rows. 13 buffers instead of 9,708; about **500× faster** (0.053 vs 26.0 ms).
+- **The cursor page after row 10,000 costs the same as page 1:** `(created_at, id) < (…)` is now part of the `Index Cond`, so the scan *starts* at the cursor's position. 13 buffers, 0.052 ms.
+- **Deep `OFFSET` still has to walk the skipped rows.** The forced index path reads 10,000 entries **and fetches each of the 10,000 rows from the table** before throwing them away: 10,052 buffers. `OFFSET` discards rows at the `Limit`, above the scan, so every skipped row costs a table page.
+- **The planner didn't even pick the index for `OFFSET 9990`.** It estimated the 10,000 random table fetches as more expensive than the bitmap scan plus sort (estimated cost 19,642 vs about 12,000), but with everything in cache the forced index path was faster (9.2 vs 29.6 ms). That's the default `random_page_cost = 4`, which assumes random reads are 4× the cost of sequential ones, as on spinning disks. On SSDs or a fully cached database it's usually lowered to about 1.1. Not changed here.
+- **Cursor vs offset at page 1001:** 0.052 ms vs 9.2–29.6 ms, and the gap grows with depth. A cursor page costs the same at any depth; an offset page grows with the offset.
+- **Skipping only ids is cheap.** `SELECT id … OFFSET 9990` ran as an **Index Only Scan**: 10,000 entries in 53 buffers, 1.7 ms, `Heap Fetches: 0`. The cost of a deep `OFFSET` is mostly the table fetches, not the index walk. That's the idea behind a "deferred join": find the page's ids in the index, then fetch only those rows.
+- **One index serves both directions.** `ORDER BY created_at ASC, id ASC` uses `Index Scan Backward` on the same index. A mixed order, `created_at DESC, id ASC`, gets an `Incremental Sort` (`Presorted Key: created_at`): the index still gives the `created_at` order, and Postgres only sorts rows that share a timestamp.
+- `index_orders_on_user_id` was **redundant** (leftmost prefix of the new index). Dropped by `db/migrate/20261226172912_remove_redundant_user_id_index_from_orders.rb`. Tests pass (10 runs, 0 failures), and rollback restores the index. `OFFSET 9990` now does its bitmap scan on `orders_user_created_id_desc`: same plan, about the same cost (~33 ms).
+
+Tried and rejected: separate `(user_id)` and `(created_at, id)` indexes instead of the composite, in a transaction that was rolled back.
+
+| Hot user 1 | Composite | Separate |
+|---|---|---|
+| Page 1 | 13 buffers, 0.05 ms | Index Scan Backward on `(created_at, id)`, Filter `user_id = 1`, 442 rows removed: 459 buffers, 0.4 ms |
+| `OFFSET 9990` (planner's choice) | Bitmap + sort, ~9,800 buffers | Bitmap on `(user_id)` + sort: 9,710 buffers, 26 ms |
+| `OFFSET 9990`, forced to walk `(created_at, id)` | | about 470,000 rows removed by filter: 482,059 buffers, 317 ms |
+
+- `(created_at, id)` holds every user's orders mixed together, and `user_id` isn't in it, so walking it newest first means fetching each row and throwing away other users' rows. Page 1 looked fine only because user 1 has 2% of all orders. A user with a few dozen orders would scan a large part of the index to find 10.
+- A `BitmapAnd` of two indexes combines their conditions, not their order, so it can't replace the sort either.
+- Neither helps `OFFSET`: every skipped row still has to be produced and thrown away. Cursors and deferred joins are what help.
 Measurement note: the first attempt returned identical numbers for all 3 runs, because the Rails query cache in `bin/rails runner` replayed the first result. These runs use `ActiveRecord::Base.uncached`. A rolled-back test insert also left 2 dead index entries, which plain `VACUUM` skipped (since PostgreSQL 14 it skips index cleanup when very few pages have dead rows); `INDEX_CLEANUP ON` removed them.
 
 ## Base Line
@@ -1110,4 +1142,407 @@ Limit  (cost=86.60..86.62 rows=10 width=53) (actual time=0.045..0.046 rows=4 loo
                     Buffers: shared hit=3
 Planning Time: 0.118 ms
 Execution Time: 0.069 ms
+```
+
+## Added index (user_id, created_at DESC, id DESC)
+
+`orders_user_created_id_desc`, measured 2026-12-27 after `VACUUM (INDEX_CLEANUP ON, ANALYZE) orders`.
+
+### Hot user 1 (21536 orders)
+
+#### Offset, page 1
+
+```ruby
+Order.page_by_offset(1, page: 1)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 1 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10 OFFSET 0
+
+-- Run 1
+Limit  (cost=0.42..20.09 rows=10 width=53) (actual time=0.392..0.408 rows=10 loops=1)
+  Buffers: shared hit=11 read=2
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..46336.46 rows=23567 width=53) (actual time=0.391..0.406 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=11 read=2
+Planning Time: 0.107 ms
+Execution Time: 0.424 ms
+
+-- Run 2
+Limit  (cost=0.42..20.09 rows=10 width=53) (actual time=0.022..0.035 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..46336.46 rows=23567 width=53) (actual time=0.021..0.033 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.094 ms
+Execution Time: 0.048 ms
+
+-- Run 3
+Limit  (cost=0.42..20.09 rows=10 width=53) (actual time=0.024..0.040 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..46336.46 rows=23567 width=53) (actual time=0.023..0.038 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.094 ms
+Execution Time: 0.053 ms
+```
+
+#### Offset, page 1000 (OFFSET 9990)
+
+```ruby
+Order.page_by_offset(1, page: 1000)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 1 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10 OFFSET 9990
+
+-- Run 1
+Limit  (cost=13690.22..13690.25 rows=10 width=53) (actual time=30.180..30.184 rows=10 loops=1)
+  Buffers: shared hit=9708
+  ->  Sort  (cost=13665.25..13724.17 rows=23567 width=53) (actual time=28.368..29.800 rows=10000 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 2875kB
+        Buffers: shared hit=9708
+        ->  Bitmap Heap Scan on orders  (cost=323.07..11981.66 rows=23567 width=53) (actual time=3.068..17.841 rows=21536 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=9689
+              Buffers: shared hit=9708
+              ->  Bitmap Index Scan on index_orders_on_user_id  (cost=0.00..317.18 rows=23567 width=0) (actual time=1.599..1.600 rows=21536 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=19
+Planning Time: 0.098 ms
+Execution Time: 30.572 ms
+
+-- Run 2
+Limit  (cost=13690.22..13690.25 rows=10 width=53) (actual time=29.156..29.160 rows=10 loops=1)
+  Buffers: shared hit=9708
+  ->  Sort  (cost=13665.25..13724.17 rows=23567 width=53) (actual time=27.299..28.777 rows=10000 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 2875kB
+        Buffers: shared hit=9708
+        ->  Bitmap Heap Scan on orders  (cost=323.07..11981.66 rows=23567 width=53) (actual time=2.988..17.380 rows=21536 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=9689
+              Buffers: shared hit=9708
+              ->  Bitmap Index Scan on index_orders_on_user_id  (cost=0.00..317.18 rows=23567 width=0) (actual time=1.463..1.464 rows=21536 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=19
+Planning Time: 0.171 ms
+Execution Time: 29.596 ms
+
+-- Run 3
+Limit  (cost=13690.22..13690.25 rows=10 width=53) (actual time=28.765..28.769 rows=10 loops=1)
+  Buffers: shared hit=9708
+  ->  Sort  (cost=13665.25..13724.17 rows=23567 width=53) (actual time=26.948..28.383 rows=10000 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 2875kB
+        Buffers: shared hit=9708
+        ->  Bitmap Heap Scan on orders  (cost=323.07..11981.66 rows=23567 width=53) (actual time=3.185..17.224 rows=21536 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=9689
+              Buffers: shared hit=9708
+              ->  Bitmap Index Scan on index_orders_on_user_id  (cost=0.00..317.18 rows=23567 width=0) (actual time=1.274..1.275 rows=21536 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=19
+Planning Time: 0.102 ms
+Execution Time: 29.165 ms
+```
+
+#### Cursor, first page
+
+```ruby
+Order.page_after(1)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 1 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10
+
+-- Run 1
+Limit  (cost=0.42..20.09 rows=10 width=53) (actual time=0.023..0.038 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..46336.46 rows=23567 width=53) (actual time=0.022..0.036 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.111 ms
+Execution Time: 0.052 ms
+
+-- Run 2
+Limit  (cost=0.42..20.09 rows=10 width=53) (actual time=0.022..0.036 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..46336.46 rows=23567 width=53) (actual time=0.021..0.035 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.090 ms
+Execution Time: 0.049 ms
+
+-- Run 3
+Limit  (cost=0.42..20.09 rows=10 width=53) (actual time=0.020..0.031 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..46336.46 rows=23567 width=53) (actual time=0.020..0.030 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.091 ms
+Execution Time: 0.044 ms
+```
+
+#### Cursor after position 10,000 (same rows as offset page 1001)
+
+```ruby
+last = Order.page_by_offset(1, page: 1000).last
+Order.page_after(1, cursor: [last.created_at, last.id])
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 1 AND ((created_at, id) < ('2026-07-06 23:26:20.617696', 126799)) ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10
+
+-- Run 1
+Limit  (cost=0.42..26.75 rows=10 width=53) (actual time=0.161..0.175 rows=10 loops=1)
+  Buffers: shared hit=12 read=1
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..32486.93 rows=12339 width=53) (actual time=0.160..0.173 rows=10 loops=1)
+        Index Cond: ((user_id = 1) AND (ROW(created_at, id) < ROW('2026-07-06 23:26:20.617696'::timestamp without time zone, 126799)))
+        Buffers: shared hit=12 read=1
+Planning:
+  Buffers: shared hit=9
+Planning Time: 0.127 ms
+Execution Time: 0.195 ms
+
+-- Run 2
+Limit  (cost=0.42..26.75 rows=10 width=53) (actual time=0.023..0.037 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..32486.93 rows=12339 width=53) (actual time=0.022..0.035 rows=10 loops=1)
+        Index Cond: ((user_id = 1) AND (ROW(created_at, id) < ROW('2026-07-06 23:26:20.617696'::timestamp without time zone, 126799)))
+        Buffers: shared hit=13
+Planning Time: 0.107 ms
+Execution Time: 0.052 ms
+
+-- Run 3
+Limit  (cost=0.42..26.75 rows=10 width=53) (actual time=0.023..0.037 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..32486.93 rows=12339 width=53) (actual time=0.022..0.035 rows=10 loops=1)
+        Index Cond: ((user_id = 1) AND (ROW(created_at, id) < ROW('2026-07-06 23:26:20.617696'::timestamp without time zone, 126799)))
+        Buffers: shared hit=13
+Planning Time: 0.108 ms
+Execution Time: 0.051 ms
+```
+
+### Cold user 100000 (4 orders)
+
+#### Offset, page 1
+
+```ruby
+Order.page_by_offset(100000, page: 1)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 100000 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10 OFFSET 0
+
+-- Run 1
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.018..0.025 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.017..0.024 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.092 ms
+Execution Time: 0.038 ms
+
+-- Run 2
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.019..0.026 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.018..0.024 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.095 ms
+Execution Time: 0.039 ms
+
+-- Run 3
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.021..0.029 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.020..0.027 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.108 ms
+Execution Time: 0.044 ms
+```
+
+#### Cursor, first page
+
+```ruby
+Order.page_after(100000)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 100000 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10
+
+-- Run 1
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.020..0.027 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.019..0.025 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.095 ms
+Execution Time: 0.040 ms
+
+-- Run 2
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.020..0.027 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.019..0.026 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.095 ms
+Execution Time: 0.041 ms
+
+-- Run 3
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.126..0.139 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.124..0.136 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.177 ms
+Execution Time: 0.164 ms
+```
+
+## Final indexes: page by offset
+
+After `20261226172912` dropped `index_orders_on_user_id`; `orders_user_created_id_desc` is the only index starting with `user_id`. Measured 2026-12-27 after `VACUUM (INDEX_CLEANUP ON, ANALYZE) orders`.
+
+- **Page 1** (median 0.051 ms) and the **cold user** (0.041 ms) are unchanged: Index Scan, no sort.
+- **`OFFSET 9990`** (median 31.4 ms) keeps the bitmap + top-N sort plan; its bitmap scan now runs on `orders_user_created_id_desc` (109 index buffers, was 19 on the smaller `(user_id)` index). Same cost as before the drop, so dropping the index lost nothing.
+
+### Hot user 1 (21536 orders)
+
+#### Offset, page 1
+
+```ruby
+Order.page_by_offset(1, page: 1)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 1 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10 OFFSET 0
+
+-- Run 1
+Limit  (cost=0.42..21.54 rows=10 width=53) (actual time=0.025..0.041 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..44556.42 rows=21100 width=53) (actual time=0.024..0.039 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.105 ms
+Execution Time: 0.055 ms
+
+-- Run 2
+Limit  (cost=0.42..21.54 rows=10 width=53) (actual time=0.023..0.037 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..44556.42 rows=21100 width=53) (actual time=0.022..0.036 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.090 ms
+Execution Time: 0.051 ms
+
+-- Run 3
+Limit  (cost=0.42..21.54 rows=10 width=53) (actual time=0.015..0.025 rows=10 loops=1)
+  Buffers: shared hit=13
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..44556.42 rows=21100 width=53) (actual time=0.015..0.024 rows=10 loops=1)
+        Index Cond: (user_id = 1)
+        Buffers: shared hit=13
+Planning Time: 0.067 ms
+Execution Time: 0.036 ms
+```
+
+#### Offset, page 1000 (OFFSET 9990)
+
+```ruby
+Order.page_by_offset(1, page: 1000)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 1 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10 OFFSET 9990
+
+-- Run 1
+Limit  (cost=13937.29..13937.31 rows=10 width=53) (actual time=30.929..30.934 rows=10 loops=1)
+  Buffers: shared hit=9798
+  ->  Sort  (cost=13912.31..13965.06 rows=21100 width=53) (actual time=29.143..30.518 rows=10000 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 2875kB
+        Buffers: shared hit=9798
+        ->  Bitmap Heap Scan on orders  (cost=583.95..12404.96 rows=21100 width=53) (actual time=3.861..19.120 rows=21536 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=9689
+              Buffers: shared hit=9798
+              ->  Bitmap Index Scan on orders_user_created_id_desc  (cost=0.00..578.67 rows=21100 width=0) (actual time=2.333..2.333 rows=21536 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=109
+Planning Time: 0.092 ms
+Execution Time: 31.421 ms
+
+-- Run 2
+Limit  (cost=13937.29..13937.31 rows=10 width=53) (actual time=31.448..31.453 rows=10 loops=1)
+  Buffers: shared hit=9798
+  ->  Sort  (cost=13912.31..13965.06 rows=21100 width=53) (actual time=29.587..31.045 rows=10000 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 2875kB
+        Buffers: shared hit=9798
+        ->  Bitmap Heap Scan on orders  (cost=583.95..12404.96 rows=21100 width=53) (actual time=3.763..19.521 rows=21536 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=9689
+              Buffers: shared hit=9798
+              ->  Bitmap Index Scan on orders_user_created_id_desc  (cost=0.00..578.67 rows=21100 width=0) (actual time=2.117..2.118 rows=21536 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=109
+Planning Time: 0.108 ms
+Execution Time: 31.899 ms
+
+-- Run 3
+Limit  (cost=13937.29..13937.31 rows=10 width=53) (actual time=29.942..29.946 rows=10 loops=1)
+  Buffers: shared hit=9798
+  ->  Sort  (cost=13912.31..13965.06 rows=21100 width=53) (actual time=28.197..29.564 rows=10000 loops=1)
+        Sort Key: created_at DESC, id DESC
+        Sort Method: top-N heapsort  Memory: 2875kB
+        Buffers: shared hit=9798
+        ->  Bitmap Heap Scan on orders  (cost=583.95..12404.96 rows=21100 width=53) (actual time=3.472..18.256 rows=21536 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=9689
+              Buffers: shared hit=9798
+              ->  Bitmap Index Scan on orders_user_created_id_desc  (cost=0.00..578.67 rows=21100 width=0) (actual time=2.031..2.031 rows=21536 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=109
+Planning Time: 0.103 ms
+Execution Time: 30.396 ms
+```
+
+### Cold user 100000 (4 orders)
+
+#### Offset, page 1
+
+```ruby
+Order.page_by_offset(100000, page: 1)
+```
+
+```
+EXPLAIN (ANALYZE, BUFFERS) SELECT "orders".* FROM "orders" WHERE "orders"."user_id" = 100000 ORDER BY "orders"."created_at" DESC, "orders"."id" DESC LIMIT 10 OFFSET 0
+
+-- Run 1
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.019..0.027 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.019..0.026 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.104 ms
+Execution Time: 0.041 ms
+
+-- Run 2
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.020..0.028 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.019..0.026 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.097 ms
+Execution Time: 0.041 ms
+
+-- Run 3
+Limit  (cost=0.42..42.50 rows=10 width=53) (actual time=0.031..0.041 rows=4 loops=1)
+  Buffers: shared hit=7
+  ->  Index Scan using orders_user_created_id_desc on orders  (cost=0.42..88.79 rows=21 width=53) (actual time=0.030..0.039 rows=4 loops=1)
+        Index Cond: (user_id = 100000)
+        Buffers: shared hit=7
+Planning Time: 0.200 ms
+Execution Time: 0.067 ms
 ```

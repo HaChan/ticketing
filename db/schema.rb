@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_094612) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_172912) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -44,7 +44,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_094612) do
     t.bigint "amount_cents", default: 0, null: false
     t.index ["event_id", "created_at"], name: "index_orders_on_event_id_and_created_at"
     t.index ["event_id", "created_at"], name: "orders_paid_event_created_cov", where: "((status)::text = 'paid'::text)", include: ["amount_cents"]
-    t.index ["user_id"], name: "index_orders_on_user_id"
+    t.index ["user_id", "created_at", "id"], name: "orders_user_created_id_desc", order: { created_at: :desc, id: :desc }
     t.check_constraint "amount_cents >= 0", name: "orders_amount_cents_non_negative"
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'paid'::character varying, 'refunded'::character varying]::text[])", name: "orders_status_check"
   end

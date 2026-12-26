@@ -6,8 +6,10 @@
 
 - [Comparison](#comparison)
 - [Migration notes](#migration-notes)
+  - [Partial index and prepared statements](#partial-index-and-prepared-statements)
 - [Base Line](#base-line)
 - [Added Index on [event_id, created_at]](#added-index-on-event_id-created_at)
+- [Added Partial Index on status paid with [event_id, created_at]](#added-partial-index-on-status-paid-with-event_id-created_at)
 
 ## Comparison
 
@@ -19,13 +21,21 @@ Median of 3 runs. "Heap blocks" are table pages read; "Buffers" are all pages re
 | Baseline: `(event_id)` | 1000 (cold) | Bitmap Heap Scan | 338 | 317 | 332 | not measured | 0.99 ms |
 | `(event_id, created_at)` | 1 (hot) | Bitmap Heap Scan | 8,410 | 849 (10%) | 5,979 | hit=6,014 | **12.5 ms** |
 | `(event_id, created_at)` | 1000 (cold) | Bitmap Heap Scan | 24 | 1 | 24 | hit=27 | **0.126 ms** |
-| Partial `… WHERE status = 'paid'` | 1 / 1000 | to measure | | | | | |
+| Partial `… WHERE status = 'paid'` | 1 (hot) | Bitmap Heap Scan | 7,561 | 0 | 5,548 | hit=5,580 | **11.3 ms** |
+| Partial `… WHERE status = 'paid'` | 1000 (cold) | Bitmap Heap Scan | 23 | 0 | 23 | hit=26 | **0.125 ms** |
 | Covering `… INCLUDE (amount_cents)` | 1 / 1000 | to measure | | | | | |
+
+Index sizes: `(event_id)` 8 MB, `(event_id, created_at)` 30 MB, partial 27 MB. The table is 89 MB.
 
 What changed:
 - **Baseline:** the index only narrows by event; date and status are checked after fetching each row, so 93% of fetched rows are thrown away. For the hot event it reads 11,363 of the table's 11,364 pages: as costly as a sequential scan, because rows are spread randomly (`pg_stats` correlation 0.016).
 - **`(event_id, created_at)`:** the date range moves into the Index Cond, so 12× fewer rows are fetched; **5× faster** on the hot event, 8× on the cold one. The table is now nearly the whole cost (5,979 of 6,014 buffers), about one page per row.
-- **Next:** a partial index removes the 10% non-paid rows from the index; a covering index can avoid the table (Index Only Scan).
+- **Partial `WHERE status = 'paid'`:** the planner chose it over `(event_id, created_at)`, which still existed. **0 rows removed by filter**, since every entry in the index is already paid. The win is small, though: 7% fewer heap blocks (5,548 vs 5,979) and about 10% faster (11.3 vs 12.5 ms). The cold event is unchanged. The index is 10% smaller (27 vs 30 MB). Its cost: it only serves queries that say `status = 'paid'`.
+- **Why so small:** the table is still nearly the whole cost, about one heap page per row. The partial index only drops the 10% of rows that were thrown away anyway; it doesn't avoid the table.
+- **Next, covering:** an Index Only Scan needs every column the query uses to be in the index.
+  - `(event_id, created_at) INCLUDE (amount_cents)` alone isn't enough: `status` still has to be read from the table.
+  - Use partial + `INCLUDE (amount_cents)` (the `WHERE` already covers status), or `INCLUDE (status, amount_cents)`.
+  - Run `VACUUM orders` first: an Index Only Scan skips a heap page only if the visibility map says it's all-visible. Check `Heap Fetches` in the plan.
 
 Not quite like for like: the baseline used the range from `30.days.ago` (17:31) without `BUFFERS`; variant 2 starts at midnight (`beginning_of_day`), 7,561 rows kept vs 7,388.
 
@@ -34,6 +44,24 @@ Not quite like for like: the baseline used the range from `30.days.ago` (17:31) 
 - `db/migrate/20261225194052_add_event_id_and_created_at_index_to_orders.rb` runs a plain `CREATE INDEX`, which **blocks writes** to `orders` while it builds. On a live table use `disable_ddl_transaction!` and `add_index …, algorithm: :concurrently`: slower, but inserts keep working.
 - `index_orders_on_event_id` is now **redundant**: `(event_id, created_at)` serves `event_id`-only lookups too (leftmost prefix). Drop it once the final index is picked, so each insert updates one less index.
 - Try variants in `bin/rails dbconsole` with `CREATE INDEX` / `DROP INDEX`; only the winner needs a migration.
+- `db/migrate/20261226084719_add_partial_index_on_status_paid_with_event_id_and_created_at_to_orders.rb` first failed: Rails names an index from the table and columns only and ignores `where:`, so it got `index_orders_on_event_id_and_created_at`, the name variant 2 already uses. Fixed with `name: "orders_paid_event_created"`.
+
+### Partial index and prepared statements
+
+Postgres can use a partial index only if it can prove the query's condition matches the index's `WHERE`.
+- **With a literal** (`status = 'paid'`), it can.
+- **With a bind parameter** (`status = $2`) in a *generic* plan, it can't, because the plan has to work for any value.
+
+Checked on 2026-12-26 with `PREPARE q(bigint, text) AS … WHERE event_id = $1 AND status = $2 …` in `psql`:
+- `SET plan_cache_mode = force_custom_plan`: Bitmap Index Scan on `orders_paid_event_created`.
+- `SET plan_cache_mode = force_generic_plan`: Bitmap Index Scan on `index_orders_on_event_id_and_created_at`, with `Filter: status = $2`.
+
+What that means for this app:
+- **Development runs with prepared statements off.** `config.active_record.query_log_tags_enabled = true` in `config/environments/development.rb` makes Rails 8.1 set `disable_prepared_statements = true` (`activerecord-8.1.4.1/lib/active_record/railtie.rb:402`). `where(status: "paid")` reaches Postgres as `'paid'`, so the numbers above measure the custom plan.
+- **Production has them on**, so Rails sends `status = $2`.
+  - With the default `plan_cache_mode = auto`, Postgres uses custom plans for the first 5 executions. After that it switches to the generic plan only if the generic plan's estimated cost isn't clearly worse.
+  - The generic plan can't use the cheaper index, so it will probably keep custom plans. That's likely, not guaranteed.
+- **To be sure,** write the condition as a literal: `where("status = 'paid'")`.
 
 ## Base Line
 ### Event 1
@@ -340,5 +368,163 @@ EXPLAIN (ANALYZE, BUFFERS) SELECT SUM("orders"."amount_cents") AS "sum_amount_ce
  Planning Time: 0.127 ms
  Execution Time: 0.126 ms
 (18 rows)
+
+```
+
+## Added Partial Index on status paid with \[event_id, created_at\]
+
+### Event 1
+```sql
+EXPLAIN (ANALYZE, BUFFERS) SELECT SUM("orders"."amount_cents") AS "sum_amount_cents", DATE(created_at) AS "date_created_at" FROM "orders" WHERE "orders"."event_id" = 1 AND "orders"."created_at" BETWEEN '2026-11-25 00:00:00' AND '2026-12-25 19:43:09.473264' AND "orders"."status" = 'paid' GROUP BY DATE(created_at) ORDER BY DATE(created_at)
+```
+
+#### Run 1
+```
+                                                                                                              QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=11541.11..11711.19 rows=7559 width=36) (actual time=13.360..14.719 rows=31 loops=1)
+   Group Key: (date(created_at))
+   Buffers: shared hit=5548 read=32
+   ->  Sort  (cost=11541.11..11560.01 rows=7559 width=12) (actual time=13.236..13.795 rows=7561 loops=1)
+         Sort Key: (date(created_at))
+         Sort Method: quicksort  Memory: 488kB
+         Buffers: shared hit=5548 read=32
+         ->  Bitmap Heap Scan on orders  (cost=216.80..11054.16 rows=7559 width=12) (actual time=5.063..12.066 rows=7561 loops=1)
+               Recheck Cond: ((event_id = 1) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone) AND ((status)::text = 'paid'::text))
+               Heap Blocks: exact=5548
+               Buffers: shared hit=5548 read=32
+               ->  Bitmap Index Scan on orders_paid_event_created  (cost=0.00..214.91 rows=7559 width=0) (actual time=4.226..4.227 rows=7561 loops=1)
+                     Index Cond: ((event_id = 1) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone))
+                     Buffers: shared read=32
+ Planning:
+   Buffers: shared hit=22 read=1
+ Planning Time: 0.965 ms
+ Execution Time: 14.758 ms
+(18 rows)
+
+```
+
+#### Run 2
+```
+                                                                                                              QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=11541.11..11711.19 rows=7559 width=36) (actual time=9.938..11.228 rows=31 loops=1)
+   Group Key: (date(created_at))
+   Buffers: shared hit=5580
+   ->  Sort  (cost=11541.11..11560.01 rows=7559 width=12) (actual time=9.864..10.431 rows=7561 loops=1)
+         Sort Key: (date(created_at))
+         Sort Method: quicksort  Memory: 488kB
+         Buffers: shared hit=5580
+         ->  Bitmap Heap Scan on orders  (cost=216.80..11054.16 rows=7559 width=12) (actual time=1.565..8.777 rows=7561 loops=1)
+               Recheck Cond: ((event_id = 1) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone) AND ((status)::text = 'paid'::text))
+               Heap Blocks: exact=5548
+               Buffers: shared hit=5580
+               ->  Bitmap Index Scan on orders_paid_event_created  (cost=0.00..214.91 rows=7559 width=0) (actual time=0.803..0.804 rows=7561 loops=1)
+                     Index Cond: ((event_id = 1) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone))
+                     Buffers: shared hit=32
+ Planning Time: 0.183 ms
+ Execution Time: 11.266 ms
+(16 rows)
+
+```
+
+#### Run 3
+```
+                                                                                                              QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=11541.11..11711.19 rows=7559 width=36) (actual time=9.596..10.873 rows=31 loops=1)
+   Group Key: (date(created_at))
+   Buffers: shared hit=5580
+   ->  Sort  (cost=11541.11..11560.01 rows=7559 width=12) (actual time=9.523..10.037 rows=7561 loops=1)
+         Sort Key: (date(created_at))
+         Sort Method: quicksort  Memory: 488kB
+         Buffers: shared hit=5580
+         ->  Bitmap Heap Scan on orders  (cost=216.80..11054.16 rows=7559 width=12) (actual time=1.732..8.419 rows=7561 loops=1)
+               Recheck Cond: ((event_id = 1) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone) AND ((status)::text = 'paid'::text))
+               Heap Blocks: exact=5548
+               Buffers: shared hit=5580
+               ->  Bitmap Index Scan on orders_paid_event_created  (cost=0.00..214.91 rows=7559 width=0) (actual time=0.865..0.865 rows=7561 loops=1)
+                     Index Cond: ((event_id = 1) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone))
+                     Buffers: shared hit=32
+ Planning Time: 0.137 ms
+ Execution Time: 10.908 ms
+(16 rows)
+
+```
+
+### Event 1000
+```sql
+EXPLAIN (ANALYZE, BUFFERS) SELECT SUM("orders"."amount_cents") AS "sum_amount_cents", DATE(created_at) AS "date_created_at" FROM "orders" WHERE "orders"."event_id" = 1000 AND "orders"."created_at" BETWEEN '2026-11-25 00:00:00' AND '2026-12-25 19:43:09.473264' AND "orders"."status" = 'paid' GROUP BY DATE(created_at) ORDER BY DATE(created_at)
+```
+
+#### Run 1
+```
+                                                                                                                QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=174.96..175.95 rows=44 width=36) (actual time=0.372..0.382 rows=16 loops=1)
+   Group Key: (date(created_at))
+   Buffers: shared hit=24 read=2
+   ->  Sort  (cost=174.96..175.07 rows=44 width=12) (actual time=0.366..0.368 rows=23 loops=1)
+         Sort Key: (date(created_at))
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=24 read=2
+         ->  Bitmap Heap Scan on orders  (cost=4.99..173.76 rows=44 width=12) (actual time=0.316..0.355 rows=23 loops=1)
+               Recheck Cond: ((event_id = 1000) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone) AND ((status)::text = 'paid'::text))
+               Heap Blocks: exact=23
+               Buffers: shared hit=24 read=2
+               ->  Bitmap Index Scan on orders_paid_event_created  (cost=0.00..4.97 rows=44 width=0) (actual time=0.303..0.303 rows=23 loops=1)
+                     Index Cond: ((event_id = 1000) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone))
+                     Buffers: shared hit=1 read=2
+ Planning Time: 0.133 ms
+ Execution Time: 0.410 ms
+(16 rows)
+
+```
+
+#### Run 2
+```
+                                                                                                                QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=174.96..175.95 rows=44 width=36) (actual time=0.083..0.093 rows=16 loops=1)
+   Group Key: (date(created_at))
+   Buffers: shared hit=26
+   ->  Sort  (cost=174.96..175.07 rows=44 width=12) (actual time=0.078..0.079 rows=23 loops=1)
+         Sort Key: (date(created_at))
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=26
+         ->  Bitmap Heap Scan on orders  (cost=4.99..173.76 rows=44 width=12) (actual time=0.031..0.068 rows=23 loops=1)
+               Recheck Cond: ((event_id = 1000) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone) AND ((status)::text = 'paid'::text))
+               Heap Blocks: exact=23
+               Buffers: shared hit=26
+               ->  Bitmap Index Scan on orders_paid_event_created  (cost=0.00..4.97 rows=44 width=0) (actual time=0.021..0.021 rows=23 loops=1)
+                     Index Cond: ((event_id = 1000) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone))
+                     Buffers: shared hit=3
+ Planning Time: 0.159 ms
+ Execution Time: 0.125 ms
+(16 rows)
+
+```
+
+#### Run 3
+```
+                                                                                                                QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=174.96..175.95 rows=44 width=36) (actual time=0.079..0.088 rows=16 loops=1)
+   Group Key: (date(created_at))
+   Buffers: shared hit=26
+   ->  Sort  (cost=174.96..175.07 rows=44 width=12) (actual time=0.073..0.074 rows=23 loops=1)
+         Sort Key: (date(created_at))
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=26
+         ->  Bitmap Heap Scan on orders  (cost=4.99..173.76 rows=44 width=12) (actual time=0.028..0.063 rows=23 loops=1)
+               Recheck Cond: ((event_id = 1000) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone) AND ((status)::text = 'paid'::text))
+               Heap Blocks: exact=23
+               Buffers: shared hit=26
+               ->  Bitmap Index Scan on orders_paid_event_created  (cost=0.00..4.97 rows=44 width=0) (actual time=0.017..0.017 rows=23 loops=1)
+                     Index Cond: ((event_id = 1000) AND (created_at >= '2026-11-25 00:00:00'::timestamp without time zone) AND (created_at <= '2026-12-25 19:43:09.473264'::timestamp without time zone))
+                     Buffers: shared hit=3
+ Planning Time: 0.136 ms
+ Execution Time: 0.116 ms
+(16 rows)
 
 ```

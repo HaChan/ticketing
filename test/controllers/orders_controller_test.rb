@@ -102,9 +102,144 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 9, @event.reload.tickets_remaining
   end
 
+  # GET /users/:user_id/orders?cursor=&per=
+
+  test "index: first page, newest first" do
+    oldest, middle, newest = create_user_orders(3)
+
+    get_orders per: 2
+
+    assert_response 200
+    assert_equal [newest.id, middle.id], order_ids
+    assert response.parsed_body["next_cursor"], "Expected a cursor to the next page"
+    refute_includes order_ids, oldest.id
+  end
+
+  test "index: next page from the cursor" do
+    oldest, = create_user_orders(3)
+    get_orders per: 2
+
+    get_orders per: 2, cursor: response.parsed_body["next_cursor"]
+
+    assert_response 200
+    assert_equal [oldest.id], order_ids
+    assert_nil response.parsed_body["next_cursor"]
+  end
+
+  test "index: last page has no next cursor" do
+    create_user_orders(2)
+
+    get_orders per: 2
+
+    assert_equal 2, order_ids.size
+    assert_nil response.parsed_body["next_cursor"], "Exactly per orders left means no next page"
+  end
+
+  test "index: per sets the page size" do
+    create_user_orders(5)
+
+    get_orders per: 3
+
+    assert_equal 3, order_ids.size
+  end
+
+  test "index: per is capped at 100" do
+    now = Time.current
+    Order.insert_all(101.times.map { |i| { event_id: @event.id, user_id: 1, created_at: now - i.seconds, updated_at: now } })
+
+    get_orders per: 1000
+
+    assert_equal 100, order_ids.size
+  end
+
+  test "index: only the user's own orders" do
+    mine = create_user_orders(2)
+    create_user_orders(2, user_id: 2)
+
+    get_orders
+
+    assert_equal mine.map(&:id).sort, order_ids.sort
+  end
+
+  test "index: orders with the same created_at split across pages" do
+    3.times { create_user_orders(1, user_id: 2) }
+    expected_ids = Order.where(user_id: 2).order(created_at: :desc, id: :desc).pluck(:id)
+    collect_ids = []
+    params = {per: 2}
+    next_cursor = nil
+    loop do
+      params[:cursor] = next_cursor if next_cursor
+      get_orders(user_id: 2, **params)
+      collect_ids += order_ids
+      next_cursor = response.parsed_body["next_cursor"]
+      break if next_cursor.nil?
+    end
+
+    assert_equal expected_ids, collect_ids
+  end
+
+  test "index: orders a microsecond apart split across pages" do
+    start = Time.utc(2026, 12, 1)
+    newer = Order.create!(event: @event, user_id: 1, created_at: start + 0.000001r)
+    older = Order.create!(event: @event, user_id: 1, created_at: start)
+
+    get_orders per: 1
+    assert_equal [newer.id], order_ids
+
+    get_orders per: 1, cursor: response.parsed_body["next_cursor"]
+    assert_equal [older.id], order_ids
+    assert_nil response.parsed_body["next_cursor"]
+  end
+
+  test "index: order fields" do
+    order = Order.create!(event: @event, user_id: 1, status: "paid", amount_cents: 500,
+      created_at: Time.utc(2026, 12, 1, 10, 0, 0.123456r))
+
+    get_orders
+
+    assert_equal({ "id" => order.id, "user_id" => 1, "event_id" => @event.id, "status" => "paid",
+      "amount_cents" => 500, "created_at" => "2026-12-01T10:00:00.123456Z" },
+      response.parsed_body["orders"].first)
+  end
+
+  test "index: tampered cursor" do
+    create_user_orders(3)
+    get_orders per: 2
+
+    get_orders per: 2, cursor: response.parsed_body["next_cursor"] + "x"
+
+    assert_response 400
+  end
+
+  test "index: cursor from another user" do
+    create_user_orders(3, user_id: 2)
+    get_orders user_id: 2, per: 2
+
+    get_orders per: 2, cursor: response.parsed_body["next_cursor"]
+
+    assert_response 400
+  end
+
+  test "index: invalid per" do
+    get_orders per: 0
+    assert_response 400
+
+    get_orders per: "abc"
+    assert_response 400
+  end
+
   private
 
   def new_key = SecureRandom.uuid
+
+  # Oldest first, one minute apart.
+  def create_user_orders(count, user_id: 1, start: Time.utc(2026, 12, 1))
+    count.times.map { |i| Order.create!(event: @event, user_id:, created_at: start + i.minutes) }
+  end
+
+  def get_orders(user_id: 1, **params) = get("/users/#{user_id}/orders", params:)
+
+  def order_ids = response.parsed_body["orders"].map { _1["id"] }
 
   def post_order(key:, event_id:, user_id: 1, session: self)
     headers = key ? { "Idempotency-Key" => key } : {}

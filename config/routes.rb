@@ -3,4 +3,5 @@ Rails.application.routes.draw do
 
   # root "posts#index"
   resources :orders, only: %i[create]
+  get "events/:event_id/sales_report", to: "events#sales_report"
 end

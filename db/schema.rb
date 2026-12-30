@@ -29,6 +29,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_000006) do
     t.string "status", default: "draft", null: false
     t.index ["organizer_id", "created_at", "id"], name: "events_organizer_created_id_desc", order: { created_at: :desc, id: :desc }
     t.index ["organizer_id"], name: "index_events_on_organizer_id"
+    t.index ["status", "starts_at", "id"], name: "index_events_on_status_and_starts_at_and_id"
     t.check_constraint "capacity >= 1", name: "events_capacity_positive"
     t.check_constraint "price_cents >= 0", name: "events_price_cents_non_negative"
     t.check_constraint "status::text = ANY (ARRAY['draft'::character varying, 'published'::character varying, 'cancelled'::character varying]::text[])", name: "events_status_check"

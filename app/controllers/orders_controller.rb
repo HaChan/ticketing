@@ -74,6 +74,8 @@ class OrdersController < ApplicationController
     params[:user_id]
   end
 
+  # ponytail: cursor pagination is copied in EventsController, Organizer::EventsController and here;
+  # move it to one shared module (per, signed cursor encode/decode) before a fourth list copies it
   def per
     @per ||= if params[:per].present?
       per = Integer(params[:per], exception: false)

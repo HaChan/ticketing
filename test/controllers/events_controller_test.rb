@@ -543,6 +543,115 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 10, @event.reload.tickets_remaining
   end
 
+  test "index: guests see only upcoming published events, soonest first, ties by id" do
+    later = create(:event, status: "published", starts_at: 2.days.from_now)
+    sooner = create(:event, status: "published", starts_at: 1.day.from_now)
+    tie_a = create(:event, status: "published", starts_at: 3.days.from_now)
+    tie_b = create(:event, status: "published", starts_at: 3.days.from_now)
+    create(:event, status: "cancelled", starts_at: 1.day.from_now)
+    past = create(:event, status: "published")
+    past.update_columns(starts_at: 1.minute.ago)
+    now = create(:event, status: "published")
+    now.update_columns(starts_at: Time.current)
+
+    get_events
+
+    assert_response 200
+    assert_equal [ sooner, later, tie_a, tie_b ].map(&:id), event_ids
+    assert_nil response.parsed_body["next_cursor"]
+  end
+
+  test "index: event fields, without organizer_id" do
+    event = create(:event, status: "published", name: "Gig", description: "Jazz", venue: "Club",
+      starts_at: Time.utc(2027, 1, 15, 12, 30, 0.123456r), time_zone: "Asia/Ho_Chi_Minh", price_cents: 2500,
+      capacity: 50, tickets_remaining: 40)
+
+    get_events
+
+    assert_response 200
+    assert_equal({
+      "id" => event.id, "name" => "Gig", "description" => "Jazz", "venue" => "Club",
+      "starts_at" => "2027-01-15T12:30:00.123456Z", "time_zone" => "Asia/Ho_Chi_Minh", "price_cents" => 2500,
+      "capacity" => 50, "tickets_remaining" => 40, "status" => "published"
+    }, response.parsed_body["events"].sole)
+  end
+
+  test "index: cursor walks every event once, across ties and microseconds" do
+    t = Time.utc(2027, 1, 10)
+    events = [ t, t + 0.000001r, t + 1.day, t + 1.day, t + 2.days ].map do |starts_at|
+      create(:event, status: "published", starts_at:)
+    end
+
+    collected = []
+    requests = 0
+    cursor = nil
+    loop do
+      get_events(per: 1, **{ cursor: }.compact)
+      assert_response 200
+      collected.concat(event_ids)
+      requests += 1
+      cursor = response.parsed_body["next_cursor"]
+      break if cursor.nil? || requests > 10
+    end
+
+    assert_equal events.map(&:id), collected
+    assert_equal 5, requests, "The last full page shouldn't carry a cursor"
+  end
+
+  test "index: per defaults to 10 and is capped at 100" do
+    org = create(:user, :organizer)
+    now = Time.current
+    Event.insert_all(101.times.map { |i|
+      { organizer_id: org.id, name: "E#{i}", description: "d", venue: "v", starts_at: now + (i + 1).hours,
+        time_zone: "UTC", price_cents: 0, capacity: 1, tickets_remaining: 1, status: "published" }
+    })
+
+    get_events
+
+    assert_response 200
+    assert_equal 10, event_ids.size
+
+    get_events per: 1000
+
+    assert_equal 100, event_ids.size
+  end
+
+  test "index: bad per gets 400 invalid_per_page" do
+    [ "abc", "0", "-1", "2.5" ].each do |value|
+      get_events per: value
+
+      assert_response 400, value
+      assert_equal({ "error" => "invalid_per_page" }, response.parsed_body, value)
+    end
+  end
+
+  test "index: tampered or orders cursor gets 400 invalid_cursor" do
+    2.times { create(:event, status: "published") }
+
+    get_events per: 1
+
+    assert_response 200
+
+    [
+      response.parsed_body["next_cursor"] + "x",
+      Rails.application.message_verifier(:orders_cursor).generate([ "1", Time.current.utc.iso8601(6), 1 ])
+    ].each do |cursor|
+      get_events per: 1, cursor: cursor
+
+      assert_response 400
+      assert_equal({ "error" => "invalid_cursor" }, response.parsed_body)
+    end
+  end
+
+  test "index: a page is one query" do
+    3.times { create(:event, status: "published") }
+
+    assert_queries_count(1) { get_events per: 2 }
+
+    assert_response 200
+    assert_equal 2, event_ids.size
+  end
+
   private
 
   def valid_params
@@ -569,6 +678,11 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     headers = token ? { "Authorization" => "Bearer #{token}" } : {}
     get "/events/#{event.id}", headers:
   end
+
+  def get_events(**params) = get("/events", params:)
+
+  def event_ids = response.parsed_body["events"].map { _1["id"] }
+
 
   def create_order(amount_cents:, at:, status: "paid", event: @event, user_id: 1)
     create(:order, event:, user_id:, status:, amount_cents:, created_at: at)

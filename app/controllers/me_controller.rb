@@ -1,5 +1,5 @@
 class MeController < AuthenticatedController
   def show
-    render json: Current.user
+    render json: current_user
   end
 end

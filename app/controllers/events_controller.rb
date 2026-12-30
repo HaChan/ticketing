@@ -2,9 +2,9 @@ class EventsController < AuthenticatedController
   skip_before_action :require_authentication, only: :sales_report
 
   def create
-    return render json: { error: "forbidden" }, status: :forbidden unless Current.user.role == "organizer"
+    return render json: { error: "forbidden" }, status: :forbidden unless current_user.organizer?
 
-    event = Current.user.events.new(event_params)
+    event = current_user.events.new(event_params)
     event.tickets_remaining = event.capacity
     if event.save
       render json: event, status: :created

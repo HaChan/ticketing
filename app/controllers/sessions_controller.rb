@@ -1,0 +1,16 @@
+class SessionsController < ApplicationController
+  def create
+    creds = session_params
+    # to_s: authenticate_by raises on a missing key and calls #empty? on the password
+    user = User.authenticate_by(email: creds[:email].to_s, password: creds[:password].to_s)
+    return render json: { error: "invalid_credentials" }, status: :unauthorized unless user
+
+    record = user.sessions.create!(ip_address: request.remote_ip, user_agent: request.user_agent)
+    render json: { token: record.token }, status: :created
+  end
+
+  private
+  def session_params
+    params.permit(:email, :password)
+  end
+end

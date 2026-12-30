@@ -5,7 +5,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   self.use_transactional_tests = false
 
   setup do
-    @event = Event.create!(name: "Concert", tickets_remaining: 10)
+    @event = create(:event)
   end
 
   teardown do
@@ -66,7 +66,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   test "same key, different body" do
     key = new_key
-    other_event = Event.create!(name: "Play", tickets_remaining: 10)
+    other_event = create(:event, name: "Play")
     post_order key:, event_id: @event.id
     assert_response 201
 
@@ -180,8 +180,8 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   test "index: orders a microsecond apart split across pages" do
     start = Time.utc(2026, 12, 1)
-    newer = Order.create!(event: @event, user_id: 1, created_at: start + 0.000001r)
-    older = Order.create!(event: @event, user_id: 1, created_at: start)
+    newer = create(:order, event: @event, created_at: start + 0.000001r)
+    older = create(:order, event: @event, created_at: start)
 
     get_orders per: 1
     assert_equal [newer.id], order_ids
@@ -192,7 +192,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index: order fields" do
-    order = Order.create!(event: @event, user_id: 1, status: "paid", amount_cents: 500,
+    order = create(:order, event: @event, status: "paid", amount_cents: 500,
       created_at: Time.utc(2026, 12, 1, 10, 0, 0.123456r))
 
     get_orders
@@ -234,7 +234,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   # Oldest first, one minute apart.
   def create_user_orders(count, user_id: 1, start: Time.utc(2026, 12, 1))
-    count.times.map { |i| Order.create!(event: @event, user_id:, created_at: start + i.minutes) }
+    count.times.map { |i| create(:order, event: @event, user_id:, created_at: start + i.minutes) }
   end
 
   def get_orders(user_id: 1, **params) = get("/users/#{user_id}/orders", params:)

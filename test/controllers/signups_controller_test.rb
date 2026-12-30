@@ -37,7 +37,7 @@ class SignupsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "taken email, in any case" do
-    User.create!(email: "taken@example.com", password: "a" * 12, role: "buyer")
+    create(:user, email: "taken@example.com")
 
     assert_no_difference -> { User.count } do
       post_signup email: "Taken@Example.COM"

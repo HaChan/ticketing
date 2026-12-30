@@ -2,8 +2,8 @@ require "test_helper"
 
 class MeControllerTest < ActionDispatch::IntegrationTest
   test "returns the token owner, the same object signup returns" do
-    other = User.create!(email: "org@example.com", password: "a" * 12, role: "organizer")
-    other_token = other.sessions.create!.token
+    other = create(:user, :organizer, email: "org@example.com")
+    other_token = create(:session, user: other).token
     post "/signup", params: { email: "buyer@example.com", password: "a" * 12, role: "buyer" }, as: :json
     signup = response.parsed_body
     buyer = User.find_by!(email: "buyer@example.com")
@@ -21,9 +21,9 @@ class MeControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "missing, unknown, expired or revoked token gets 401" do
-    user = User.create!(email: "buyer@example.com", password: "a" * 12, role: "buyer")
-    revoked = user.sessions.create!.token
-    expired = user.sessions.create!.token
+    user = create(:user)
+    revoked = create(:session, user:).token
+    expired = create(:session, user:).token
 
     delete "/session", headers: { "Authorization" => "Bearer #{revoked}" }
 

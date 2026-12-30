@@ -1,6 +1,4 @@
 class EventsController < ApplicationController
-  allow_unauthenticated_access # ponytail: public until M2 (srs §9)
-
   def sales_report
     unless Event.where(id: params[:event_id]).exists?
       head 404

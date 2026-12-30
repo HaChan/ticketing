@@ -155,6 +155,132 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "organizer edits own event and capacity moves tickets_remaining" do
+    org = create(:user, :organizer)
+    other = create(:user, :organizer)
+    event = create(:event, organizer: org, capacity: 10, tickets_remaining: 4)
+
+    patch_event event, { name: "Renamed", price_cents: 2500, capacity: 15, starts_at: "2027-02-01T20:00:00+07:00",
+      status: "published", tickets_remaining: 99, organizer_id: other.id },
+      token: create(:session, user: org).token
+
+    assert_response 200
+    assert_equal({
+      "id" => event.id, "organizer_id" => org.id, "name" => "Renamed", "description" => "Live show",
+      "venue" => "Main hall", "starts_at" => "2027-02-01T13:00:00.000000Z", "time_zone" => "UTC",
+      "price_cents" => 2500, "capacity" => 15, "tickets_remaining" => 9, "status" => "draft"
+    }, response.parsed_body)
+    assert_equal 9, event.reload.tickets_remaining
+  end
+
+  test "lowering capacity below tickets sold gets 422 and changes nothing" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, capacity: 10, tickets_remaining: 4)
+    token = create(:session, user: org).token
+
+    patch_event event, { name: "Renamed", capacity: 5 }, token: token
+
+    assert_response 422
+    assert_equal({ "error" => "invalid_capacity" }, response.parsed_body)
+    event.reload
+    assert_equal [ "Concert", 10, 4 ], [ event.name, event.capacity, event.tickets_remaining ]
+
+    patch_event event, { capacity: 6 }, token: token
+
+    assert_response 200
+    assert_equal [ 6, 0 ], response.parsed_body.values_at("capacity", "tickets_remaining")
+  end
+
+  test "another organizer or a buyer gets 404" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org)
+
+    patch_event event, { name: "Mine" }, token: create(:session, user: org).token
+
+    assert_response 200
+
+    [ create(:user, :organizer), create(:user) ].each do |user|
+      patch_event event, { name: "Hijacked" }, token: create(:session, user:).token
+
+      assert_response 404, user.role
+      assert_empty response.body, user.role
+    end
+
+    assert_equal "Mine", event.reload.name
+  end
+
+  test "editing with a missing, unknown or expired token gets 401" do
+    expired = create(:session, user: create(:user, :organizer)).token
+
+    assert_no_changes -> { @event.reload.name } do
+      [ nil, "nope" ].each do |token|
+        patch_event @event, { name: "Hijacked" }, token: token
+
+        assert_response 401, token.inspect
+        assert_equal({ "error" => "unauthorized" }, response.parsed_body, token.inspect)
+      end
+
+      travel 30.days + 1.minute
+      patch_event @event, { name: "Hijacked" }, token: expired
+
+      assert_response 401
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body)
+    end
+  end
+
+  test "editing with an invalid field gets 422 invalid_<field> and changes nothing" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org)
+    token = create(:session, user: org).token
+
+    [
+      [ :name, "" ],
+      [ :venue, "" ],
+      [ :starts_at, 1.minute.ago.iso8601 ],
+      [ :time_zone, "Hanoi" ],
+      [ :price_cents, -1 ],
+      [ :capacity, 0 ],
+      [ :capacity, "abc" ],
+      [ :capacity, nil ],
+      [ :capacity, 2**31 ]
+    ].each do |field, value|
+      row = "#{field}: #{value.inspect}"
+
+      assert_no_changes -> { event.reload.updated_at }, row do
+        patch_event event, { field => value }, token: token
+      end
+
+      assert_response 422, row
+      assert_equal({ "error" => "invalid_#{field}" }, response.parsed_body, row)
+    end
+  end
+
+  test "changing price_cents leaves existing orders unchanged" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, price_cents: 1000)
+    order = create(:order, event:, status: "paid", amount_cents: 1000)
+
+    assert_no_changes -> { order.reload.updated_at } do
+      patch_event event, { price_cents: 2500 }, token: create(:session, user: org).token
+    end
+
+    assert_response 200
+    assert_equal 2500, response.parsed_body["price_cents"]
+    assert_equal 1000, order.reload.amount_cents
+  end
+
+  test "event that already started can be edited without touching starts_at" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, starts_at: 1.day.from_now)
+    token = create(:session, user: org).token
+    travel 2.days
+
+    patch_event event, { name: "Late rename" }, token: token
+
+    assert_response 200
+    assert_equal "Late rename", response.parsed_body["name"]
+  end
+
   private
 
   def valid_params
@@ -165,6 +291,11 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   def post_event(params, token: nil)
     headers = token ? { "Authorization" => "Bearer #{token}" } : {}
     post "/events", params:, headers:, as: :json
+  end
+
+  def patch_event(event, params, token: nil)
+    headers = token ? { "Authorization" => "Bearer #{token}" } : {}
+    patch "/events/#{event.id}", params:, headers:, as: :json
   end
 
   def get_report(event = @event, **params) = get("/events/#{event.id}/sales_report", params:)

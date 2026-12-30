@@ -12,6 +12,21 @@ class Event < ApplicationRecord
   validates :capacity, numericality: { only_integer: true, in: 1..(2**31 - 1) }
   validates :status, inclusion: { in: STATUSES }
 
+  class << self
+    # Paid orders only (FR-ORD-7). 'paid' is a literal so the partial index orders_paid_event_created_cov applies.
+    def with_sales
+      select("events.*, sales.tickets_sold, sales.revenue_cents").joins(<<~SQL.squish)
+        CROSS JOIN LATERAL (SELECT COUNT(*) AS tickets_sold, COALESCE(SUM(amount_cents), 0)::bigint AS revenue_cents
+          FROM orders WHERE orders.event_id = events.id AND orders.status = 'paid') sales
+      SQL
+    end
+
+    def page_newest_first(cursor: nil, per: 10)
+      relation = order(created_at: :desc, id: :desc).limit(per)
+      cursor.present? ? relation.where("(events.created_at, events.id) < (?, ?)", *cursor) : relation
+    end
+  end
+
   def update_details(attributes)
     assign_attributes(attributes)
     return false if invalid?

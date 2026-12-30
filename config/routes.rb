@@ -9,4 +9,7 @@ Rails.application.routes.draw do
   get "me", to: "me#show"
   get "events/:event_id/sales_report", to: "events#sales_report"
   get "users/:user_id/orders", to: "orders#index"
+  namespace :organizer do
+    resources :events, only: :index
+  end
 end

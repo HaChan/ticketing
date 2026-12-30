@@ -51,9 +51,75 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "logout revokes only the current token" do
+    a = @user.sessions.create!
+    b = @user.sessions.create!
+
+    assert_difference -> { ::Session.count } => -1 do
+      assert_no_queries_match(/\bUPDATE\b/i) { delete_session a.token }
+    end
+
+    assert_response 204
+    assert_empty response.body
+    assert_not ::Session.exists?(a.id)
+    assert ::Session.exists?(b.id)
+
+    delete_session a.token
+
+    assert_response 401
+    assert_equal({ "error" => "unauthorized" }, response.parsed_body)
+
+    delete_session b.token
+
+    assert_response 204
+  end
+
+  test "missing, malformed or unknown token gets 401" do
+    s = @user.sessions.create!
+
+    assert_no_difference -> { ::Session.count } do
+      [
+        nil,
+        "Bearer ",
+        "Bearer nope",
+        ActionController::HttpAuthentication::Basic.encode_credentials("buyer@example.com", "a" * 12),
+        "Bearer #{s.token_digest}"
+      ].each do |authorization|
+        delete_session headers: { "Authorization" => authorization }.compact
+
+        assert_response 401, authorization.inspect
+        assert_equal({ "error" => "unauthorized" }, response.parsed_body, authorization.inspect)
+      end
+    end
+  end
+
+  test "a session works for 30 days after creation, then gets 401" do
+    a = @user.sessions.create!
+    b = @user.sessions.create!
+    stamp = b.reload.updated_at
+
+    travel 30.days - 1.minute
+    delete_session a.token
+
+    assert_response 204
+
+    travel 2.minutes
+    delete_session b.token
+
+    assert_response 401
+    assert_equal({ "error" => "unauthorized" }, response.parsed_body)
+    assert ::Session.exists?(b.id)
+    assert_equal stamp, b.reload.updated_at
+  end
+
   private
 
   def post_session(params, headers: {})
     post "/session", params:, headers:, as: :json
+  end
+
+  def delete_session(token = nil, headers: {})
+    headers = { "Authorization" => "Bearer #{token}" } if token
+    delete "/session", headers:
   end
 end

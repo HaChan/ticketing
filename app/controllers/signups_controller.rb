@@ -1,4 +1,6 @@
 class SignupsController < ApplicationController
+  allow_unauthenticated_access
+
   def create
     user, token = SignUp.(**signup_params.to_h.symbolize_keys,
       ip_address: request.remote_ip, user_agent: request.user_agent)

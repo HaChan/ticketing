@@ -1,4 +1,6 @@
 class SessionsController < ApplicationController
+  allow_unauthenticated_access only: :create
+
   def create
     creds = session_params
     # to_s: authenticate_by raises on a missing key and calls #empty? on the password
@@ -7,6 +9,11 @@ class SessionsController < ApplicationController
 
     record = user.sessions.create!(ip_address: request.remote_ip, user_agent: request.user_agent)
     render json: { token: record.token }, status: :created
+  end
+
+  def destroy
+    Current.session.destroy!
+    head :no_content
   end
 
   private

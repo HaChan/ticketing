@@ -5,13 +5,15 @@ BASE=${BASE_URL:-http://localhost:3000}
 cd "$(dirname "$0")/.."
 
 curl -fsS "$BASE/up" >/dev/null 2>&1 || { echo "Server not reachable at $BASE. Start it with: bin/rails server"; exit 1; }
-curl -fsS "$BASE/events/1/sales_report" "$BASE/users/1/orders" >/dev/null
+token=$(bin/rails runner 'puts Session.create!(user: User.find_by!(email: "lab-organizer@example.com")).token')
+auth="Authorization: Bearer $token"
+curl -fsS -H "$auth" "$BASE/events/1/sales_report" "$BASE/users/1/orders" >/dev/null
 
 step() { printf '\n== %s\n' "$1"; }
 
 fetch() {
   local out
-  out=$(curl -sS -w $'\n%{http_code} %{time_total}' "$BASE$1")
+  out=$(curl -sS -H "$auth" -w $'\n%{http_code} %{time_total}' "$BASE$1")
   body=${out%$'\n'*}
   local meta=${out##*$'\n'}
   printf 'GET %s -> HTTP %s in %ss\n' "$1" "${meta% *}" "${meta#* }"

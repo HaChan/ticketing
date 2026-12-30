@@ -48,7 +48,8 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "unknown event" do
-    get "/events/0/sales_report"
+    token = create(:session, user: @event.organizer).token
+    get "/events/0/sales_report", headers: { "Authorization" => "Bearer #{token}" }
 
     assert_response 404
   end
@@ -281,6 +282,59 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Late rename", response.parsed_body["name"]
   end
 
+  test "sales report with a missing, unknown or expired token gets 401" do
+    expired = create(:session, user: @event.organizer).token
+
+    [ nil, "nope" ].each do |token|
+      get_report token: token
+
+      assert_response 401, token.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, token.inspect)
+    end
+
+    travel 30.days + 1.minute
+    get_report token: expired
+
+    assert_response 401
+    assert_equal({ "error" => "unauthorized" }, response.parsed_body)
+  end
+
+  test "another organizer or a buyer gets 404 on the sales report, even with an unknown time zone" do
+    get_report
+
+    assert_response 200
+
+    [ create(:user, :organizer), create(:user) ].each do |user|
+      [ {}, { time_zone: "Mars/Olympus_Mons" } ].each do |params|
+        row = "#{user.role} #{params}"
+
+        get_report token: create(:session, user:).token, **params
+
+        assert_response 404, row
+        assert_empty response.body, row
+      end
+    end
+  end
+
+  test "without time_zone the report uses the event's time zone" do
+    event = create(:event, time_zone: "Asia/Ho_Chi_Minh")
+    create_order(amount_cents: 500, at: Time.utc(2026, 12, 26, 20), event:) # 2026-12-27 03:00 ICT
+    create_order(amount_cents: 700, at: Time.utc(2026, 11, 27, 18), event:) # 2026-11-28 01:00 ICT, inside
+    create_order(amount_cents: 900, at: Time.utc(2026, 11, 27, 16), event:) # 2026-11-27 23:00 ICT, outside
+
+    get_report event
+
+    assert_response 200
+    assert_equal 500, response.parsed_body["2026-12-27"], "Order should land on the event's day"
+    assert_equal 0, response.parsed_body["2026-12-26"], "Order shouldn't land on its UTC day"
+    assert_equal 700, response.parsed_body["2026-11-28"], "Order after the event-zone window start should count"
+    refute response.parsed_body.key?("2026-11-27"), "Days before the event-zone window shouldn't be reported"
+
+    get_report event, time_zone: "UTC"
+
+    assert_equal 500, response.parsed_body["2026-12-26"], "Explicit zone should override the event's"
+  end
+
   private
 
   def valid_params
@@ -298,7 +352,10 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     patch "/events/#{event.id}", params:, headers:, as: :json
   end
 
-  def get_report(event = @event, **params) = get("/events/#{event.id}/sales_report", params:)
+  def get_report(event = @event, token: create(:session, user: event.organizer).token, **params)
+    headers = token ? { "Authorization" => "Bearer #{token}" } : {}
+    get "/events/#{event.id}/sales_report", params:, headers:
+  end
 
   def create_order(amount_cents:, at:, status: "paid", event: @event, user_id: 1)
     create(:order, event:, user_id:, status:, amount_cents:, created_at: at)

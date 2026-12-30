@@ -1,6 +1,4 @@
 class EventsController < AuthenticatedController
-  skip_before_action :require_authentication, only: :sales_report
-
   def create
     return render json: { error: "forbidden" }, status: :forbidden unless current_user.organizer?
 
@@ -23,26 +21,15 @@ class EventsController < AuthenticatedController
   end
 
   def sales_report
-    unless Event.where(id: params[:event_id]).exists?
-      head 404
-      return
-    end
+    event = current_user.events.find(params[:event_id])
+    time_zone = ActiveSupport::TimeZone[params[:time_zone].presence || event.time_zone]
+    return head :bad_request unless time_zone
 
-    unless time_zone
-      head 400
-      return
-    end
-
-    result = Order.daily_revenue(params[:event_id], time_zone:)
-    render json: result, status: :ok
+    render json: Order.daily_revenue(event.id, time_zone:)
   end
 
   private
   def event_params
     params.permit(:name, :description, :venue, :starts_at, :time_zone, :price_cents, :capacity)
-  end
-
-  def time_zone
-    @time_zone ||= params[:time_zone].present? ? ActiveSupport::TimeZone[params[:time_zone]] : Time.zone
   end
 end

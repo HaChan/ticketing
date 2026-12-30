@@ -1,6 +1,6 @@
 # Sales report: time zones
 
-`GET /events/:event_id/sales_report?time_zone=Asia/Ho_Chi_Minh` calls `Order.daily_revenue(event_id, time_zone:)`: paid revenue per local day for the last 30 days. Without `time_zone` it uses `Time.zone`, which is UTC (`config.time_zone` isn't set).
+`GET /events/:event_id/sales_report?time_zone=Asia/Ho_Chi_Minh` calls `Order.daily_revenue(event_id, time_zone:)`: paid revenue per local day for the last 30 days. Without `time_zone` it uses the event's own `time_zone`.
 
 ## Turning `created_at` into a local day
 
@@ -52,3 +52,4 @@ In `test/controllers/events_controller_test.rb`, with "now" pinned to 2026-12-28
   - **11-27 18:00 UTC** is 11-28 01:00 in Vietnam: it counts, inside the Vietnam window, which opens at 11-27 17:00 UTC.
   - **11-27 16:00 UTC** is 11-27 23:00 in Vietnam: it doesn't count, and there's no `"2026-11-27"` key.
 - **"unknown time zone":** `Mars/Olympus_Mons` gives 400.
+- **"without time_zone the report uses the event's time zone":** the same three times on an `Asia/Ho_Chi_Minh` event land on the Vietnam days without the param, and `time_zone=UTC` overrides it.

@@ -1,5 +1,6 @@
 class SessionsController < AuthenticatedController
   skip_before_action :require_authentication, only: :create
+  rate_limit to: 10, within: 3.minutes, only: :create
 
   def create
     creds = session_params

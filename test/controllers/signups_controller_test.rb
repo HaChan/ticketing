@@ -73,6 +73,27 @@ class SignupsControllerTest < ActionDispatch::IntegrationTest
     assert User.last.authenticate("a" * 12)
   end
 
+  test "signup allows 10 requests per IP, failed ones included, then 429" do
+    5.times do
+      post_signup password: "a" * 11
+
+      assert_response 422
+    end
+    5.times do |i|
+      post_signup email: "buyer#{i}@example.com"
+
+      assert_response 201
+    end
+
+    assert_no_difference -> { User.count } do
+      post_signup email: "late@example.com"
+
+      assert_response 429
+    end
+
+    assert_equal({ "error" => "rate_limited" }, response.parsed_body)
+  end
+
   private
 
   def post_signup(headers: {}, **overrides)

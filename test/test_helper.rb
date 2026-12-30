@@ -13,3 +13,10 @@ module ActiveSupport
     # Add more helper methods to be used by all tests here...
   end
 end
+
+module ActionDispatch
+  class IntegrationTest
+    # rate_limit counters must not leak between tests
+    setup { ApplicationController.cache_store.clear }
+  end
+end

@@ -1,8 +1,10 @@
 class Event < ApplicationRecord
-  STATUSES = %w[draft published cancelled].freeze
+  enum :status, { draft: "draft", published: "published", cancelled: "cancelled" }, validate: true
 
   belongs_to :organizer, class_name: "User"
   has_many :orders
+
+  scope :visible_to, ->(user) { not_draft.or(where(organizer: user)) }
 
   validates :name, :description, :venue, :starts_at, presence: true
   validates :starts_at, comparison: { greater_than: -> { Time.current }, allow_nil: true }, if: :starts_at_changed?
@@ -10,7 +12,6 @@ class Event < ApplicationRecord
   # upper bounds are the column limits: past them the insert raises instead of answering 422
   validates :price_cents, numericality: { only_integer: true, in: 0..(2**63 - 1) }
   validates :capacity, numericality: { only_integer: true, in: 1..(2**31 - 1) }
-  validates :status, inclusion: { in: STATUSES }
 
   class << self
     # Paid orders only (FR-ORD-7). 'paid' is a literal so the partial index orders_paid_event_created_cov applies.
@@ -46,6 +47,8 @@ class Event < ApplicationRecord
     super({ only: %i[id organizer_id name description venue time_zone price_cents capacity tickets_remaining status] }
       .merge(options || {})).merge("starts_at" => starts_at.utc.iso8601(6))
   end
+
+  def as_public_json = as_json.except("organizer_id")
 
   private
 

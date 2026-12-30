@@ -7,7 +7,10 @@ class AuthenticatedController < ApplicationController
   def current_user = Current.user
 
   def require_authentication
+    render json: { error: "unauthorized" }, status: :unauthorized unless resume_session
+  end
+
+  def resume_session
     Current.session = authenticate_with_http_token { |token, _| Session.authenticate(token) }
-    render json: { error: "unauthorized" }, status: :unauthorized unless Current.session
   end
 end

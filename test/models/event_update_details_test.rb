@@ -1,6 +1,6 @@
 require "test_helper"
 
-class UpdateEventTest < ActiveSupport::TestCase
+class EventUpdateDetailsTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   teardown do
@@ -13,7 +13,7 @@ class UpdateEventTest < ActiveSupport::TestCase
     event = create(:event, capacity: 10, tickets_remaining: 1)
     loaded = Event.find(event.id)
 
-    result = race(event) { UpdateEvent.(event: loaded, params: { capacity: 9 }) }
+    result = race(event) { loaded.update_details(capacity: 9) }
 
     assert_not result
     assert_equal :capacity, loaded.errors.first.attribute
@@ -26,7 +26,7 @@ class UpdateEventTest < ActiveSupport::TestCase
     event = create(:event, capacity: 10, tickets_remaining: 1)
     loaded = Event.find(event.id)
 
-    result = race(event) { UpdateEvent.(event: loaded, params: { capacity: 12 }) }
+    result = race(event) { loaded.update_details(capacity: 12) }
 
     assert result
     event.reload

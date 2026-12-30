@@ -15,7 +15,7 @@ class EventsController < AuthenticatedController
 
   def update
     event = current_user.events.find(params[:id])
-    if UpdateEvent.(event:, params: event_params)
+    if event.update_details(event_params)
       render json: event
     else
       render json: { error: "invalid_#{event.errors.first.attribute}" }, status: :unprocessable_entity

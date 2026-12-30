@@ -14,6 +14,11 @@ class Event < ApplicationRecord
   validates :capacity, numericality: { only_integer: true, in: 1..(2**31 - 1) }
 
   class << self
+    def upcoming_page(cursor: nil, per: 10)
+      relation = published.where("starts_at > ?", Time.current).order(:starts_at, :id).limit(per)
+      cursor.present? ? relation.where("(starts_at, id) > (?, ?)", *cursor) : relation
+    end
+
     # Paid orders only (FR-ORD-7). 'paid' is a literal so the partial index orders_paid_event_created_cov applies.
     def with_sales
       select("events.*, sales.tickets_sold, sales.revenue_cents").joins(<<~SQL.squish)

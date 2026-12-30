@@ -3,7 +3,7 @@ Rails.application.routes.draw do
 
   # root "posts#index"
   resources :orders, only: %i[create]
-  resources :events, only: %i[create show update] do
+  resources :events, only: %i[index create show update] do
     member do
       post :publish
       post :cancel

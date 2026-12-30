@@ -16,7 +16,8 @@ module Organizer
 
     private
 
-    # ponytail: pagination helpers copied from OrdersController; extract a concern once fr-ev-4 lands
+    # ponytail: cursor pagination is copied in OrdersController, EventsController and here;
+    # move it to one shared module (per, signed cursor encode/decode) before a fourth list copies it
     def per
       @per ||= if params[:per].present?
         per = Integer(params[:per], exception: false)

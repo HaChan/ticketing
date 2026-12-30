@@ -74,7 +74,98 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     refute response.parsed_body.key?("2026-11-27"), "Days before the Vietnam window shouldn't be reported"
   end
 
+  test "organizer creates a draft event with tickets_remaining = capacity" do
+    org = create(:user, :organizer)
+    other = create(:user, :organizer)
+    params = valid_params.merge(starts_at: "2027-01-15T19:30:00.123456+07:00", time_zone: "Asia/Ho_Chi_Minh",
+      price_cents: 0, capacity: 100)
+
+    assert_difference -> { Event.count }, 1 do
+      post_event params.merge(status: "published", tickets_remaining: 5, organizer_id: other.id),
+        token: create(:session, user: org).token
+
+      assert_response 201
+    end
+
+    assert_equal({
+      "id" => Event.last.id, "organizer_id" => org.id, "name" => params[:name], "description" => params[:description],
+      "venue" => params[:venue], "starts_at" => "2027-01-15T12:30:00.123456Z", "time_zone" => "Asia/Ho_Chi_Minh",
+      "price_cents" => 0, "capacity" => 100, "tickets_remaining" => 100, "status" => "draft"
+    }, response.parsed_body)
+  end
+
+  test "missing, unknown or expired token gets 401" do
+    expired = create(:session, user: create(:user, :organizer)).token
+
+    assert_no_difference -> { Event.count } do
+      [ nil, "nope" ].each do |token|
+        post_event valid_params, token: token
+
+        assert_response 401, token.inspect
+        assert_equal({ "error" => "unauthorized" }, response.parsed_body, token.inspect)
+      end
+
+      travel 30.days + 1.minute
+      post_event valid_params, token: expired
+
+      assert_response 401
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body)
+    end
+  end
+
+  test "buyer gets 403 forbidden" do
+    token = create(:session, user: create(:user)).token
+
+    assert_no_difference -> { Event.count } do
+      post_event valid_params, token: token
+    end
+
+    assert_response 403
+    assert_equal({ "error" => "forbidden" }, response.parsed_body)
+  end
+
+  test "invalid or missing field gets 422 invalid_<field>" do
+    token = create(:session, user: create(:user, :organizer)).token
+
+    [
+      [ :name, "" ],
+      [ :description, :missing ],
+      [ :venue, "" ],
+      [ :starts_at, 1.minute.ago.iso8601 ],
+      [ :starts_at, "not-a-date" ],
+      [ :time_zone, "Hanoi" ],
+      [ :time_zone, "+07:00" ],
+      [ :price_cents, -1 ],
+      [ :price_cents, "12.5" ],
+      [ :price_cents, 2**63 ],
+      [ :capacity, 0 ],
+      [ :capacity, "abc" ],
+      [ :capacity, 2**31 ],
+      [ :capacity, :missing ]
+    ].each do |field, value|
+      params = value == :missing ? valid_params.except(field) : valid_params.merge(field => value)
+      row = "#{field}: #{value.inspect}"
+
+      assert_no_difference -> { Event.count }, row do
+        post_event params, token: token
+      end
+
+      assert_response 422, row
+      assert_equal({ "error" => "invalid_#{field}" }, response.parsed_body, row)
+    end
+  end
+
   private
+
+  def valid_params
+    { name: "Gig", description: "Live show", venue: "Main hall", starts_at: 1.month.from_now.iso8601,
+      time_zone: "UTC", price_cents: 1000, capacity: 10 }
+  end
+
+  def post_event(params, token: nil)
+    headers = token ? { "Authorization" => "Bearer #{token}" } : {}
+    post "/events", params:, headers:, as: :json
+  end
 
   def get_report(event = @event, **params) = get("/events/#{event.id}/sales_report", params:)
 

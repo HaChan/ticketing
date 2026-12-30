@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_30_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -19,6 +19,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_100000) do
     t.integer "tickets_remaining", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "organizer_id", null: false
+    t.text "description", null: false
+    t.string "venue", null: false
+    t.datetime "starts_at", null: false
+    t.string "time_zone", null: false
+    t.bigint "price_cents", null: false
+    t.integer "capacity", null: false
+    t.string "status", default: "draft", null: false
+    t.index ["organizer_id"], name: "index_events_on_organizer_id"
+    t.check_constraint "capacity >= 1", name: "events_capacity_positive"
+    t.check_constraint "price_cents >= 0", name: "events_price_cents_non_negative"
+    t.check_constraint "status::text = ANY (ARRAY['draft'::character varying, 'published'::character varying, 'cancelled'::character varying]::text[])", name: "events_status_check"
+    t.check_constraint "tickets_remaining >= 0 AND tickets_remaining <= capacity", name: "events_tickets_remaining_within_capacity"
     t.check_constraint "tickets_remaining >= 0", name: "tickets_remaining_non_negative"
   end
 
@@ -72,6 +85,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_100000) do
     t.check_constraint "role::text = ANY (ARRAY['buyer'::character varying, 'organizer'::character varying]::text[])", name: "users_role_check"
   end
 
+  add_foreign_key "events", "users", column: "organizer_id"
   add_foreign_key "order_keys", "orders"
   add_foreign_key "orders", "events"
   add_foreign_key "sessions", "users"

@@ -1,5 +1,6 @@
 class Order < ApplicationRecord
   belongs_to :event
+  enum :status, { pending: "pending", paid: "paid", refunded: "refunded", cancelled: "cancelled" }, validate: true
   class << self
     def daily_revenue(event_id, since: 30, time_zone: Time.zone)
       end_date = Time.current.in_time_zone(time_zone)
@@ -33,6 +34,21 @@ class Order < ApplicationRecord
       relation = where(user_id:)
         .order(created_at: :desc, id: :desc).limit(per)
       cursor.present? ? relation.where("(created_at, id) < (?, ?)", *cursor) : relation
+    end
+  end
+
+  # ponytail: one ticket per order until FR-ORD-1 adds quantity
+  def refund_or_cancel
+    return false unless paid? || pending?
+
+    transaction do
+      changed = Order.where(id:, status:)
+        .update_all(status: paid? ? :refunded : :cancelled, updated_at: Time.current) == 1
+      if changed
+        Event.where(id: event_id).where("tickets_remaining < capacity")
+          .update_all("tickets_remaining = tickets_remaining + 1")
+      end
+      changed
     end
   end
 end

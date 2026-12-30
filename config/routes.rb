@@ -8,6 +8,8 @@ Rails.application.routes.draw do
   resource :session, only: %i[create destroy]
   get "me", to: "me#show"
   get "events/:event_id/sales_report", to: "events#sales_report"
+  post "events/:id/publish", to: "events#publish"
+  post "events/:id/cancel", to: "events#cancel"
   get "users/:user_id/orders", to: "orders#index"
   namespace :organizer do
     resources :events, only: :index

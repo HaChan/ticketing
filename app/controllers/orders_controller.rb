@@ -41,6 +41,8 @@ class OrdersController < ApplicationController
             [201, order.as_json(only: %i[id event_id user_id])]
           rescue PurchaseTicket::SoldOut
             [409, { error: "sold_out" }]
+          rescue PurchaseTicket::EventCancelled
+            [ 422, { error: "event_cancelled" } ]
           end
           key.update!(order:, response_status: status, response_body: body)
         end

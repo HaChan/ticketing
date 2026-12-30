@@ -403,6 +403,146 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_empty response.body
   end
 
+  test "organizer publishes own draft" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org)
+
+    post_status event, :publish, token: create(:session, user: org).token
+
+    assert_response 200
+    assert_equal event.reload.as_json, response.parsed_body
+    assert_equal "published", response.parsed_body["status"]
+  end
+
+  test "repeating publish or cancel answers 200 and changes nothing" do
+    org = create(:user, :organizer)
+    published = create(:event, organizer: org, status: "published")
+    cancelled = create(:event, organizer: org, status: "cancelled")
+    token = create(:session, user: org).token
+
+    assert_no_changes -> { published.reload.updated_at } do
+      post_status published, :publish, token: token
+
+      assert_response 200
+      assert_equal "published", response.parsed_body["status"]
+    end
+
+    assert_no_changes -> { cancelled.reload.updated_at } do
+      post_status cancelled, :cancel, token: token
+
+      assert_response 200
+      assert_equal "cancelled", response.parsed_body["status"]
+    end
+  end
+
+  test "wrong transition gets 409 invalid_status" do
+    org = create(:user, :organizer)
+    draft = create(:event, organizer: org)
+    cancelled = create(:event, organizer: org, status: "cancelled")
+    token = create(:session, user: org).token
+
+    post_status draft, :cancel, token: token
+
+    assert_response 409
+    assert_equal({ "error" => "invalid_status" }, response.parsed_body)
+    assert_equal "draft", draft.reload.status
+    assert_no_enqueued_jobs
+
+    post_status cancelled, :publish, token: token
+
+    assert_response 409
+    assert_equal({ "error" => "invalid_status" }, response.parsed_body)
+    assert_equal "cancelled", cancelled.reload.status
+  end
+
+  test "organizer cancels own published event and enqueues the order job" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, status: "published")
+    order = create(:order, event:, status: "paid")
+
+    post_status event, :cancel, token: create(:session, user: org).token
+
+    assert_response 200
+    assert_equal "cancelled", response.parsed_body["status"]
+    assert_equal "cancelled", event.reload.status
+    assert_enqueued_with(job: CancelEventOrdersJob, args: [ { event_id: event.id } ])
+    assert_equal "paid", order.reload.status
+  end
+
+  test "another organizer or a buyer gets 404 on publish and cancel" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org)
+    others = [ create(:user, :organizer), create(:user) ]
+    token = create(:session, user: org).token
+
+    others.each do |user|
+      post_status event, :publish, token: create(:session, user:).token
+
+      assert_response 404, user.role
+      assert_empty response.body, user.role
+      assert_equal "draft", event.reload.status, user.role
+    end
+
+    post_status event, :publish, token: token
+
+    assert_response 200
+
+    others.each do |user|
+      post_status event, :cancel, token: create(:session, user:).token
+
+      assert_response 404, user.role
+      assert_empty response.body, user.role
+      assert_equal "published", event.reload.status, user.role
+      assert_no_enqueued_jobs
+    end
+  end
+
+  test "publish or cancel with a missing, unknown or expired token gets 401" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, status: "published")
+    expired = create(:session, user: org).token
+
+    assert_no_changes -> { event.reload.status } do
+      %i[publish cancel].each do |action|
+        [ nil, "nope" ].each do |token|
+          post_status event, action, token: token
+
+          assert_response 401, "#{action} #{token.inspect}"
+          assert_equal({ "error" => "unauthorized" }, response.parsed_body, "#{action} #{token.inspect}")
+        end
+      end
+
+      travel 30.days + 1.minute
+      %i[publish cancel].each do |action|
+        post_status event, action, token: expired
+
+        assert_response 401, action.to_s
+        assert_equal({ "error" => "unauthorized" }, response.parsed_body, action.to_s)
+      end
+    end
+  end
+
+  test "cancel job refunds paid orders, cancels pending ones and returns their tickets once" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, status: "published", capacity: 10, tickets_remaining: 5)
+    paid = 2.times.map { create(:order, event:, status: "paid") }
+    pending = create(:order, event:, status: "pending")
+    refunded = create(:order, event:, status: "refunded")
+    other = create(:order, event: @event, status: "paid")
+    token = create(:session, user: org).token
+
+    perform_enqueued_jobs { 2.times { post_status event, :cancel, token: token } }
+
+    assert_response 200
+    assert_performed_jobs 2
+    assert_equal %w[refunded refunded], paid.map { _1.reload.status }
+    assert_equal "cancelled", pending.reload.status
+    assert_equal "refunded", refunded.reload.status
+    assert_equal "paid", other.reload.status
+    assert_equal 8, event.reload.tickets_remaining
+    assert_equal 10, @event.reload.tickets_remaining
+  end
+
   private
 
   def valid_params
@@ -432,5 +572,10 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
 
   def create_order(amount_cents:, at:, status: "paid", event: @event, user_id: 1)
     create(:order, event:, user_id:, status:, amount_cents:, created_at: at)
+  end
+
+  def post_status(event, action, token: nil)
+    headers = token ? { "Authorization" => "Bearer #{token}" } : {}
+    post "/events/#{event.id}/#{action}", headers:, as: :json
   end
 end

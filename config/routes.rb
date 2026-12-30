@@ -4,7 +4,7 @@ Rails.application.routes.draw do
   # root "posts#index"
   resources :orders, only: %i[create]
   post "signup", to: "signups#create"
-  resource :session, only: %i[create]
+  resource :session, only: %i[create destroy]
   get "events/:event_id/sales_report", to: "events#sales_report"
   get "users/:user_id/orders", to: "orders#index"
 end

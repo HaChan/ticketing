@@ -1,4 +1,6 @@
 class OrdersController < ApplicationController
+  allow_unauthenticated_access # ponytail: public until M3 moves orders to Current.user (srs §9)
+
   def index
     cursor = decode_cursor(params[:cursor])
     return render json: { error: "invalid_per_page" }, status: :bad_request unless per

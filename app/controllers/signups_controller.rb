@@ -1,4 +1,6 @@
 class SignupsController < ApplicationController
+  rate_limit to: 10, within: 3.minutes, only: :create
+
   def create
     user, token = SignUp.(**signup_params.to_h.symbolize_keys,
       ip_address: request.remote_ip, user_agent: request.user_agent)

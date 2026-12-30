@@ -112,10 +112,57 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal stamp, b.reload.updated_at
   end
 
+  test "login allows 10 requests per IP, failed ones included, then 429" do
+    9.times do
+      post_session({ email: "buyer@example.com", password: "b" * 12 })
+
+      assert_response 401
+    end
+    post_session({ email: "buyer@example.com", password: "a" * 12 })
+
+    assert_response 201
+
+    assert_no_difference -> { ::Session.count } do
+      post_session({ email: "buyer@example.com", password: "a" * 12 })
+
+      assert_response 429
+    end
+
+    assert_equal({ "error" => "rate_limited" }, response.parsed_body)
+  end
+
+  test "login limit is per IP, resets after 3 minutes, and does not cover logout" do
+    token = @user.sessions.create!.token
+    wrong = { email: "buyer@example.com", password: "b" * 12 }
+
+    freeze_time
+    11.times { post_session wrong }
+
+    assert_response 429
+
+    post_session wrong, env: { "REMOTE_ADDR" => "203.0.113.9" }
+
+    assert_response 401
+
+    delete_session token
+
+    assert_response 204
+
+    travel 179.seconds
+    post_session wrong
+
+    assert_response 429
+
+    travel 2.seconds
+    post_session wrong
+
+    assert_response 401
+  end
+
   private
 
-  def post_session(params, headers: {})
-    post "/session", params:, headers:, as: :json
+  def post_session(params, headers: {}, env: {})
+    post "/session", params:, headers:, env:, as: :json
   end
 
   def delete_session(token = nil, headers: {})

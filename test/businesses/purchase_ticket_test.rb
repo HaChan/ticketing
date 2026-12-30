@@ -49,5 +49,6 @@ class PurchaseTicketTest < ActiveSupport::TestCase
   teardown do
     Order.delete_all
     Event.delete_all
+    User.delete_all
   end
 end

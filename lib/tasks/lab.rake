@@ -8,9 +8,16 @@ namespace :lab do
 
     conn.execute("TRUNCATE order_keys, orders, events RESTART IDENTITY CASCADE")
 
+    organizer = User.find_or_create_by!(email: "lab-organizer@example.com") do |user|
+      user.role = "organizer"
+      user.password = SecureRandom.hex(16)
+    end
+
     conn.execute(<<~SQL)
-      INSERT INTO events (name, tickets_remaining, created_at, updated_at)
-      SELECT 'Event ' || i, 1000000, now(), now()
+      INSERT INTO events (name, organizer_id, description, venue, starts_at, time_zone, price_cents,
+                          capacity, tickets_remaining, status, created_at, updated_at)
+      SELECT 'Event ' || i, #{organizer.id}, '', 'Lab venue', now() + interval '1 year', 'UTC',
+             (i % 20 + 1) * 500, 1000000, 1000000, 'published', now(), now()
       FROM generate_series(1, 1000) AS i
     SQL
 

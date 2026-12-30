@@ -9,7 +9,7 @@ Follow the `rails-ruby-guide` skill. This file wins where the two disagree.
 - **Operations live in `app/businesses/`** and are called as `PurchaseTicket.(...)`, not `.call(...)`.
 - **The error format is the API contract; keep it.** Errors are `{ error: "snake_case_code" }` (e.g. `sold_out`, `invalid_cursor`) or a bare status with `head`. Don't switch to `{ errors: [...] }`.
 - **JSON is rendered inline with `render json:`.** No jbuilder.
-- **Auth:** controllers that need a login (`Authorization: Bearer <token>`) inherit `AuthenticatedController`; public ones inherit `ApplicationController`. A mixed controller inherits `AuthenticatedController` and skips `require_authentication` for its public actions. Orders still take `user_id` from params or the path until M3.
+- **Auth:** controllers that need a login (`Authorization: Bearer <token>`) inherit `AuthenticatedController`; public ones inherit `ApplicationController`. A mixed controller inherits `AuthenticatedController` and skips `require_authentication` for its public actions. Read the user with `current_user`, and check roles with the `User` role enum (`current_user.organizer?`), not by comparing `role` strings. Orders still take `user_id` from params or the path until M3.
 - The specs are in `docs/srs.md`.
 
 ## Commands

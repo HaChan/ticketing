@@ -12,6 +12,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     OrderKey.delete_all
     Order.delete_all
     Event.delete_all
+    User.delete_all
   end
 
   test "new key, purchase succeeds" do

@@ -96,7 +96,7 @@ Data requirements:
 - **FR-AUTH-6:** Authorization:
   - Buyers may only touch their own orders.
   - Organizers may only touch their own events.
-  - Anything else returns 404, not 403, so ids of other users' records aren't revealed.
+  - Another user's record returns 404, not 403, so its id isn't revealed. A wrong role on an action that names no record (a buyer calling `POST /events`) returns 403 `forbidden`.
 
 ### Events
 
@@ -160,7 +160,7 @@ Data requirements:
 - **NFR-SEC-2:** Strong parameters on every write. No mass-assignment of `role`, `organizer_id`, `user_id`, `status` or the amount.
 - **NFR-SEC-3:** Brakeman and `bundler-audit` (or the CI's existing scanners) run clean in CI.
 - **NFR-REL-1:** Every inventory change (hold, release, cancel, expire, refund) is one conditional SQL update inside a transaction. `tickets_remaining` can never go below 0 or above `capacity`.
-- **NFR-REL-2:** Every state-changing endpoint is either idempotent (`pay`, `refund`, `cancel`) or idempotency-keyed (`POST /orders`).
+- **NFR-REL-2:** Every state-changing endpoint that moves money or stock is either idempotent (`pay`, `refund`, `cancel`) or idempotency-keyed (`POST /orders`). `POST /events` takes no key, because a duplicate is a private draft and harmless.
 - **NFR-REL-3:** Jobs retry transient errors with backoff. A permanent error marks the record as failed, with a reason, and is never retried silently forever.
 - **NFR-PERF-1:** List endpoints use keyset pagination. There is no `OFFSET` on user-facing lists.
 - **NFR-PERF-2:** No N+1 queries on list endpoints, checked with `strict_loading` or a query-count test.

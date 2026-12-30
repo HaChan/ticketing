@@ -2,7 +2,7 @@ class SignupsController < ApplicationController
   def create
     user, token = SignUp.(**signup_params.to_h.symbolize_keys,
       ip_address: request.remote_ip, user_agent: request.user_agent)
-    render json: { token:, user: user.as_json(only: %i[id email role time_zone]) }, status: :created
+    render json: { token:, user: }, status: :created
   rescue SignUp::EmailTaken
     render json: { error: "email_taken" }, status: :unprocessable_entity
   rescue ActiveRecord::RecordInvalid => e

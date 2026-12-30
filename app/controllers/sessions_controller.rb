@@ -1,5 +1,5 @@
-class SessionsController < ApplicationController
-  allow_unauthenticated_access only: :create
+class SessionsController < AuthenticatedController
+  skip_before_action :require_authentication, only: :create
 
   def create
     creds = session_params

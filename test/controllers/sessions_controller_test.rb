@@ -1,7 +1,7 @@
 require "test_helper"
 
 class SessionsControllerTest < ActionDispatch::IntegrationTest
-  setup { @user = User.create!(email: "buyer@example.com", password: "a" * 12, role: "buyer") }
+  setup { @user = create(:user, email: "buyer@example.com") }
 
   test "logs in and returns a token" do
     assert_difference -> { @user.sessions.count } => 1 do
@@ -52,8 +52,8 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "logout revokes only the current token" do
-    a = @user.sessions.create!
-    b = @user.sessions.create!
+    a = create(:session, user: @user)
+    b = create(:session, user: @user)
 
     assert_difference -> { ::Session.count } => -1 do
       assert_no_queries_match(/\bUPDATE\b/i) { delete_session a.token }
@@ -75,7 +75,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "missing, malformed or unknown token gets 401" do
-    s = @user.sessions.create!
+    s = create(:session, user: @user)
 
     assert_no_difference -> { ::Session.count } do
       [
@@ -94,8 +94,8 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "a session works for 30 days after creation, then gets 401" do
-    a = @user.sessions.create!
-    b = @user.sessions.create!
+    a = create(:session, user: @user)
+    b = create(:session, user: @user)
     stamp = b.reload.updated_at
 
     travel 30.days - 1.minute
@@ -132,7 +132,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "login limit is per IP, resets after 3 minutes, and does not cover logout" do
-    token = @user.sessions.create!.token
+    token = create(:session, user: @user).token
     wrong = { email: "buyer@example.com", password: "b" * 12 }
 
     freeze_time

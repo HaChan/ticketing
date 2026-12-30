@@ -5,7 +5,7 @@ Follow the `rails-ruby-guide` skill. This file wins where the two disagree.
 ## Where this app differs from the guide
 
 - **Tests are Minitest, not RSpec.** Endpoint tests are `ActionDispatch::IntegrationTest` in `test/controllers/`, one file per controller, flat `test "behaviour"` blocks. Operation tests go in `test/businesses/`. Translate the guide's RSpec rules to Minitest; don't add RSpec.
-- **No fixtures or factories.** Create rows inline with `Event.create!` / `Order.create!`. Tests that use threads set `self.use_transactional_tests = false` and clean up in `teardown`.
+- **Factories, not fixtures.** Create rows with factory_bot (`create(:event)`, `create(:user, :organizer)`), one file per model in `test/factories/`. Pass only the attributes the test asserts on; use a trait for a named state and a sequence for unique keys. No Faker. Bulk rows use `insert_all`. Tests that use threads set `self.use_transactional_tests = false` and clean up in `teardown`.
 - **Operations live in `app/businesses/`** and are called as `PurchaseTicket.(...)`, not `.call(...)`.
 - **The error format is the API contract; keep it.** Errors are `{ error: "snake_case_code" }` (e.g. `sold_out`, `invalid_cursor`) or a bare status with `head`. Don't switch to `{ errors: [...] }`.
 - **JSON is rendered inline with `render json:`.** No jbuilder.

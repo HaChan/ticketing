@@ -4,7 +4,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   setup do
     # daily_revenue's window is relative to "now", so pin it.
     travel_to Time.zone.local(2026, 12, 28, 12)
-    @event = Event.create!(name: "Concert", tickets_remaining: 10)
+    @event = create(:event)
   end
 
   test "returns every day of the last 30 days, zero-filled" do
@@ -29,7 +29,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "counts only paid orders of this event inside the window" do
-    e = Event.create!(name: "Misc", tickets_remaining: 20)
+    e = create(:event, name: "Misc")
     create_order amount_cents: 500, at: 1.days.ago
     create_order amount_cents: 700, at: 2.days.ago, event: e
     create_order amount_cents: 900, at: 31.days.ago
@@ -79,6 +79,6 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   def get_report(event = @event, **params) = get("/events/#{event.id}/sales_report", params:)
 
   def create_order(amount_cents:, at:, status: "paid", event: @event, user_id: 1)
-    Order.create!(event:, user_id:, status:, amount_cents:, created_at: at)
+    create(:order, event:, user_id:, status:, amount_cents:, created_at: at)
   end
 end

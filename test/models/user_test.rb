@@ -2,7 +2,7 @@ require "test_helper"
 
 class UserTest < ActiveSupport::TestCase
   test "database rejects an uppercase email and an unknown role" do
-    user = User.create!(email: "a@example.com", password: "a" * 12, role: "buyer")
+    user = create(:user)
 
     [ "email = 'A@EXAMPLE.COM'", "role = 'admin'" ].each do |set|
       assert_raises(ActiveRecord::CheckViolation) do

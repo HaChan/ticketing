@@ -4,7 +4,7 @@ class PurchaseTicketTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   test "Race condition" do
-    event = Event.create(name: "xxx", tickets_remaining: 1)
+    event = create(:event, tickets_remaining: 1)
     barrier = Concurrent::CyclicBarrier.new(2)
 
     threads = [
@@ -29,7 +29,7 @@ class PurchaseTicketTest < ActiveSupport::TestCase
   end
 
   test "Purchase sold out event" do
-    event = Event.create(name: "xxx", tickets_remaining: 0)
+    event = create(:event, tickets_remaining: 0)
     begin
       PurchaseTicket.(event_id: event.id, user_id: 1)
     rescue => e
@@ -38,7 +38,7 @@ class PurchaseTicketTest < ActiveSupport::TestCase
   end
 
   test "Error after decrement" do
-    event = Event.create(name: "xxx", tickets_remaining: 1)
+    event = create(:event, tickets_remaining: 1)
     begin
       PurchaseTicket.(event_id: event.id, user_id: 1, after_read: ->{raise})
     rescue => e

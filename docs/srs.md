@@ -44,15 +44,15 @@ A user has exactly one role, `buyer` or `organizer`, chosen at sign-up. There is
 ## 4. Data model
 
 - **`users`:**
-  - `email`, unique case-insensitively (a unique index on `lower(email)`);
+  - `email`, stored lowercase: the model normalizes it, a check constraint enforces `email = lower(email)`, and a plain unique index on `email` makes it unique case-insensitively, with lookups that can use the index;
   - `password_digest` (`has_secure_password`);
   - `role` (`buyer` / `organizer`, with a check constraint);
   - `time_zone` (a valid IANA name, default `UTC`);
   - timestamps.
 - **`sessions`:**
   - `user_id`;
-  - `token` (`has_secure_token`, unique);
-  - `ip_address`, `user_agent`, `last_used_at`;
+  - `token_digest` (SHA-256 of the token, unique). The plain token is returned once, at sign-up or login, and never stored, so a database leak doesn't hand out working tokens;
+  - `ip_address`, `user_agent`;
   - timestamps.
 - **`events`, added columns:**
   - `organizer_id` (FK to `users`);
@@ -89,7 +89,7 @@ Data requirements:
 - **FR-AUTH-2:** `POST /session` with `{email, password}` returns 201 and `{token}`.
   - Wrong credentials return 401 with a generic message that doesn't reveal whether the email exists.
 - **FR-AUTH-3:** Authenticated requests send `Authorization: Bearer <token>`.
-  - A missing or unknown token returns 401.
+  - A missing, unknown or expired token returns 401. Sessions expire 30 days after they are created, so there's no write on every request.
   - `DELETE /session` revokes the current token.
 - **FR-AUTH-4:** `GET /me` returns the current user.
 - **FR-AUTH-5:** `rate_limit` on `POST /session` and `POST /signup`: 10 requests per 3 minutes per IP, otherwise 429.
@@ -122,6 +122,7 @@ Data requirements:
     - event not published or already started: 422;
     - quantity outside 1–10: 422.
   - All existing idempotency behaviour is kept. Idempotency keys are scoped to the session's user.
+  - `rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }` returns 429 `rate_limited`, so a bot can't hold an event's tickets with repeated orders. Declare it after `require_authentication`, so `Current.user` is set. A replay with the same `Idempotency-Key` still counts toward the limit.
 - **FR-ORD-2:** `POST /orders/:id/pay` with `{payment_token}` goes through a `PaymentGateway` adapter.
   - The only implementation is `PaymentGateway::Fake`: `tok_ok` succeeds, `tok_declined` returns 402, and `tok_error` raises a retryable error that returns 503.
   - Success sets `paid`, `paid_at` and `payment_ref`.
@@ -172,7 +173,7 @@ Data requirements:
   - Every FR has at least one test.
   - Race-sensitive paths (hold, pay vs expire, concurrent expiry) have a concurrency test in the style of the existing race test.
   - The suite stays green in CI.
-  - Rate-limit tests (FR-AUTH-5, the AI endpoints) need a real counter store. `config/environments/test.rb` uses `:null_store`, and `NullStore#increment` returns `nil`, so `rate_limit` never triggers. Pass `store: ActiveSupport::Cache::MemoryStore.new` (or swap the store in the test), and check that the test fails when the limit is removed.
+  - Rate-limit tests (FR-AUTH-5, the AI endpoints) need a real counter store. `config/environments/test.rb` uses `:null_store`, and `NullStore#increment` returns `nil`, so `rate_limit` never triggers. See section 12 for the fix, and check that each test fails when the limit is removed.
 - **NFR-API-1:**
   - JSON only.
   - Errors are `{error: "<snake_case_code>"}` with the right status.
@@ -203,9 +204,9 @@ Data requirements:
 
 Each milestone ends green in CI and is committed on its own.
 
-- **M1, users and auth:** the users and sessions tables, FR-AUTH-1 to 6, `Current.user`, and the 401/404 tests.
-- **M2, events:** the columns and constraints, FR-EV-1 to 7, the `lab:seed` update, and `db:seed`.
-- **M3, order lifecycle:** FR-ORD-1 to 7, `PaymentGateway::Fake`, the expiry job, and the race tests.
+- **M1, users and auth:** the users and sessions tables, FR-AUTH-1 to 5, `Current.user`, and the 401 tests. Controllers that need a login inherit `AuthenticatedController`; the existing orders and events endpoints stay on `ApplicationController` (public) until M2 and M3 move them over. FR-AUTH-6 has no M1 endpoint to apply to (no M1 endpoint takes another user's record id), so its rules land with the endpoints they guard, below.
+- **M2, events:** the columns and constraints, FR-EV-1 to 7, the `lab:seed` update, and `db:seed`. FR-AUTH-6's organizer half: each organizer endpoint looks the event up through `Current.user` and answers 404 for another organizer's event, with a test per endpoint.
+- **M3, order lifecycle:** FR-ORD-1 to 7, `PaymentGateway::Fake`, the expiry job, and the race tests. FR-AUTH-6's buyer half: orders move behind `AuthenticatedController`, every order lookup goes through `Current.user`, and another buyer's order answers 404, with a test per endpoint.
 - **M4, AI feature 1:** the sales report summary (ai-features.md, Day 1 scope, with section 7's changes).
 - **M5, AI feature 2:** the assistant and `ai:eval`.
 - **M6, deploy:** FR-DEP-1 to 3 and the README.
@@ -221,3 +222,11 @@ Each milestone ends green in CI and is committed on its own.
 1. **Hold time:** 15 minutes, or configurable per event?
 2. **Refunds:** allowed up to the event start, or up to a cutoff before it?
 3. **Cancelled events:** should their published listing stay visible?
+
+## 12. Implementation notes
+
+- **Authenticated base controller:** `AuthenticatedController < ApplicationController` has `before_action :require_authentication`, which sets `Current.session`. Controllers that need a login inherit it; public controllers inherit `ApplicationController` directly. A controller that mixes both (`SessionsController`: public login, authenticated logout) inherits `AuthenticatedController` and calls `skip_before_action :require_authentication, only:` for its public actions, so a new action is closed unless opened.
+- **Bearer tokens in API-only mode:** use `authenticate_with_http_token`. `ActionController::API` doesn't include it, so add `include ActionController::HttpAuthentication::Token::ControllerMethods` to `AuthenticatedController`.
+- **Login:** `User.authenticate_by(email:, password:)` runs in the same time whether or not the email exists, and applies the email normalization.
+- **Taken email:** rely on the unique index. Rescue `RecordNotUnique` outside the transaction and return 422 `email_taken`. No `uniqueness` validation, so there is only one path.
+- **Rate-limit store in tests:** `rate_limit` reads its store (`cache_store`) once, when the controller class loads, so swapping the store inside a test has no effect. Set `config.action_controller.cache_store = :memory_store` in `config/environments/test.rb`; `Rails.cache` stays `:null_store`. Clear `ApplicationController.cache_store` in test setup, so counters don't leak between tests.

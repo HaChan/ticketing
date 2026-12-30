@@ -1,4 +1,7 @@
 class EventsController < AuthenticatedController
+  skip_before_action :require_authentication, only: :show
+  before_action :resume_session, only: :show
+
   def create
     return render json: { error: "forbidden" }, status: :forbidden unless current_user.organizer?
 
@@ -18,6 +21,10 @@ class EventsController < AuthenticatedController
     else
       render json: { error: "invalid_#{event.errors.first.attribute}" }, status: :unprocessable_entity
     end
+  end
+
+  def show
+    render json: Event.visible_to(current_user).find(params[:id]).as_public_json
   end
 
   def sales_report

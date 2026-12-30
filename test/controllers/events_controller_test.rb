@@ -335,6 +335,74 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 500, response.parsed_body["2026-12-26"], "Explicit zone should override the event's"
   end
 
+  test "anyone gets a published event, without organizer_id" do
+    org = create(:user, :organizer)
+    event = create(:event, organizer: org, status: "published", starts_at: Time.utc(2027, 1, 15, 12, 30, 0.123456r),
+      time_zone: "Asia/Ho_Chi_Minh", price_cents: 2500, capacity: 100, tickets_remaining: 40)
+    tokens = [ nil, "nope", create(:session).token, create(:session, user: create(:user, :organizer)).token,
+      create(:session, user: org).token ]
+
+    tokens.each do |token|
+      get_event event, token: token
+
+      assert_response 200, token.inspect
+      assert_equal({
+        "id" => event.id, "name" => "Concert", "description" => "Live show", "venue" => "Main hall",
+        "starts_at" => "2027-01-15T12:30:00.123456Z", "time_zone" => "Asia/Ho_Chi_Minh", "price_cents" => 2500,
+        "capacity" => 100, "tickets_remaining" => 40, "status" => "published"
+      }, response.parsed_body, token.inspect)
+    end
+  end
+
+  test "published event that already started is still shown" do
+    event = create(:event, status: "published", starts_at: 1.day.from_now)
+    travel 2.days
+
+    get_event event
+
+    assert_response 200
+    assert_equal event.id, response.parsed_body["id"]
+  end
+
+  test "cancelled event is shown to anyone as cancelled" do
+    event = create(:event, status: "cancelled")
+
+    get_event event
+
+    assert_response 200
+    assert_equal "cancelled", response.parsed_body["status"]
+  end
+
+  test "draft is 404 to everyone but its organizer, same as an unknown id" do
+    org = create(:user, :organizer)
+    draft = create(:event, organizer: org)
+    expired = create(:session, user: org).token
+
+    get_event draft, token: create(:session, user: org).token
+
+    assert_response 200
+    assert_equal [ draft.id, "draft" ], response.parsed_body.values_at("id", "status")
+    refute response.parsed_body.key?("organizer_id")
+
+    [ nil, "nope", create(:session).token, create(:session, user: create(:user, :organizer)).token ].each do |token|
+      get_event draft, token: token
+
+      assert_response 404, token.inspect
+      assert_empty response.body, token.inspect
+    end
+
+    get "/events/0"
+
+    assert_response 404
+    assert_empty response.body
+
+    travel 30.days + 1.minute
+    get_event draft, token: expired
+
+    assert_response 404
+    assert_empty response.body
+  end
+
   private
 
   def valid_params
@@ -355,6 +423,11 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   def get_report(event = @event, token: create(:session, user: event.organizer).token, **params)
     headers = token ? { "Authorization" => "Bearer #{token}" } : {}
     get "/events/#{event.id}/sales_report", params:, headers:
+  end
+
+  def get_event(event, token: nil)
+    headers = token ? { "Authorization" => "Bearer #{token}" } : {}
+    get "/events/#{event.id}", headers:
   end
 
   def create_order(amount_cents:, at:, status: "paid", event: @event, user_id: 1)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_000006) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -27,6 +27,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_120000) do
     t.bigint "price_cents", null: false
     t.integer "capacity", null: false
     t.string "status", default: "draft", null: false
+    t.index ["organizer_id", "created_at", "id"], name: "events_organizer_created_id_desc", order: { created_at: :desc, id: :desc }
     t.index ["organizer_id"], name: "index_events_on_organizer_id"
     t.check_constraint "capacity >= 1", name: "events_capacity_positive"
     t.check_constraint "price_cents >= 0", name: "events_price_cents_non_negative"

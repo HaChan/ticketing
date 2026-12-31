@@ -1,6 +1,8 @@
 class Order < ApplicationRecord
   belongs_to :event
-  enum :status, { pending: "pending", paid: "paid", refunded: "refunded", cancelled: "cancelled" }, validate: true
+  enum :status, {
+    pending: "pending", paid: "paid", refunded: "refunded", cancelled: "cancelled", expired: "expired",
+  }, validate: true
   class << self
     def daily_revenue(event_id, since: 30, time_zone: Time.zone)
       end_date = Time.current.in_time_zone(time_zone)
@@ -42,6 +44,17 @@ class Order < ApplicationRecord
     def local_day_sql(time_zone)
       sanitize_sql_array(["DATE((orders.created_at AT TIME ZONE 'UTC') AT TIME ZONE ?)", time_zone.tzinfo.name])
     end
+  end
+
+  def payable?
+    pending? && expires_at&.future? && !event.cancelled?
+  end
+
+  def mark_paid(payment_ref)
+    now = Time.current
+    live_event = Event.where(id: event_id).where.not(status: :cancelled).lock("FOR SHARE").select(:id)
+    Order.where(id:, status: :pending, event_id: live_event).where("expires_at > ?", now)
+      .update_all(status: :paid, paid_at: now, payment_ref:, updated_at: now) == 1
   end
 
   def refund_or_cancel

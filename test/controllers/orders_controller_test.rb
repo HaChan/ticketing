@@ -12,6 +12,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   teardown do
     OrderKey.delete_all
+    OrphanedPayment.delete_all
     Order.delete_all
     Event.delete_all
     Session.delete_all
@@ -415,9 +416,199 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
   end
 
+  # POST /orders/:id/pay
+
+  test "pay: tok_ok pays the order" do
+    freeze_time
+    order = create_pending_order(quantity: 2)
+
+    assert_no_changes -> { @event.reload.tickets_remaining } do
+      post_pay order
+    end
+
+    assert_response 200
+    assert order.reload.payment_ref.present?, "Expected a payment_ref"
+    assert_equal({
+      "id" => order.id, "status" => "paid", "paid_at" => Time.current.utc.iso8601(6), "payment_ref" => order.payment_ref,
+    }, response.parsed_body,)
+  end
+
+  test "pay: a paid order with no paid_at answers 200" do
+    order = create_pending_order(status: "paid")
+
+    post_pay order
+
+    assert_response 200
+    assert_equal({ "id" => order.id, "status" => "paid", "paid_at" => nil, "payment_ref" => nil },
+      response.parsed_body)
+  end
+
+  test "pay: already paid answers 200 with the same body and no charge" do
+    order = create_pending_order
+    post_pay order
+    assert_response 200
+    first = response.parsed_body
+
+    PaymentGateway::Fake.stub(:charge, ->(**) { raise "charged a paid order" }) do
+      ["tok_declined", nil].each do |token|
+        post_pay(order, token:)
+
+        assert_response 200, token.inspect
+        assert_equal first, response.parsed_body, token.inspect
+      end
+    end
+  end
+
+  test "pay: declined or unknown token gets 402" do
+    order = create_pending_order
+
+    ["tok_declined", "tok_whatever"].each do |token|
+      post_pay(order, token:)
+
+      assert_response 402, token
+      assert_equal({ "error" => "payment_declined" }, response.parsed_body, token)
+      assert_equal ["pending", nil], [order.reload.status, order.paid_at], token
+    end
+  end
+
+  test "pay: gateway error gets 503" do
+    order = create_pending_order
+
+    post_pay order, token: "tok_error"
+
+    assert_response 503
+    assert_equal({ "error" => "payment_unavailable" }, response.parsed_body)
+    assert_equal "pending", order.reload.status
+  end
+
+  test "pay: missing, blank or non-string token gets 422" do
+    order = create_pending_order
+
+    PaymentGateway::Fake.stub(:charge, ->(**) { raise "charged without a token" }) do
+      [nil, "", ["tok_ok"]].each do |token|
+        post_pay(order, token:)
+
+        assert_response 422, token.inspect
+        assert_equal({ "error" => "invalid_payment_token" }, response.parsed_body, token.inspect)
+        assert_equal "pending", order.reload.status, token.inspect
+      end
+    end
+  end
+
+  test "pay: cancelled, expired or refunded order gets 409" do
+    PaymentGateway::Fake.stub(:charge, ->(**) { raise "charged an unpayable order" }) do
+      %w[cancelled expired refunded].each do |status|
+        order = create_pending_order(status:)
+
+        post_pay order
+
+        assert_response 409, status
+        assert_equal({ "error" => "order_not_payable" }, response.parsed_body, status)
+        assert_equal status, order.reload.status
+      end
+    end
+  end
+
+  test "pay: pending order past expires_at gets 409 and no charge" do
+    order = create_pending_order(expires_at: 1.second.ago)
+
+    PaymentGateway::Fake.stub(:charge, ->(**) { raise "charged an expired order" }) do
+      post_pay order
+    end
+
+    assert_response 409
+    assert_equal({ "error" => "order_not_payable" }, response.parsed_body)
+    assert_equal "pending", order.reload.status
+  end
+
+  test "pay: pending order on a cancelled event gets 409" do
+    order = create_pending_order
+    @event.update_columns(status: "cancelled")
+
+    PaymentGateway::Fake.stub(:charge, ->(**) { raise "charged for a cancelled event" }) do
+      post_pay order
+    end
+
+    assert_response 409
+    assert_equal({ "error" => "order_not_payable" }, response.parsed_body)
+    assert_equal "pending", order.reload.status
+  end
+
+  test "pay: pending order on a started event can still be paid" do
+    order = create_pending_order
+    @event.update_columns(starts_at: 1.minute.ago)
+
+    post_pay order
+
+    assert_response 200
+    assert_equal "paid", order.reload.status
+  end
+
+  test "pay: another buyer's order or an unknown id gets 404" do
+    post_pay create_pending_order
+    assert_response 200, "control: the buyer's own order is payable"
+    other = create_pending_order(user_id: create(:user).id)
+
+    [other, 0].each do |order|
+      post_pay order
+
+      assert_response 404, order.inspect
+    end
+    assert_equal "pending", other.reload.status
+  end
+
+  test "pay: no or unknown auth token gets 401" do
+    order = create_pending_order
+
+    [nil, "nope"].each do |auth|
+      post_pay(order, auth:)
+
+      assert_response 401, auth.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, auth.inspect)
+    end
+    assert_equal "pending", order.reload.status
+  end
+
+  test "pay: an organizer pays their own order" do
+    organizer = create(:user, :organizer)
+    order = create_pending_order(user_id: organizer.id)
+
+    post_pay order, auth: create(:session, user: organizer).token
+
+    assert_response 200
+    assert_equal "paid", order.reload.status
+  end
+
+  test "pay: order expired during the charge gets 409 and records the orphan" do
+    order = create_pending_order
+    expire_then_charge = ->(**) do
+      Order.where(id: order.id, status: "pending").update_all(status: "expired")
+      "ref_lost"
+    end
+
+    PaymentGateway::Fake.stub(:charge, expire_then_charge) do
+      post_pay order
+    end
+
+    assert_response 409
+    assert_equal({ "error" => "order_not_payable" }, response.parsed_body)
+    assert_equal "expired", order.reload.status
+    assert_equal [[order.id, "ref_lost"]], OrphanedPayment.pluck(:order_id, :payment_ref)
+  end
+
   private
 
   def new_key = SecureRandom.uuid
+
+  def create_pending_order(**attributes)
+    create(:order, event: @event, user_id: @user.id, **attributes)
+  end
+
+  # order is an Order or a raw id. A nil token or auth is left out of the request.
+  def post_pay(order, token: "tok_ok", auth: @token)
+    headers = { "Authorization" => auth && "Bearer #{auth}" }.compact
+    post "/orders/#{order.try(:id) || order}/pay", params: { payment_token: token }.compact, headers:, as: :json
+  end
 
   # Oldest first, one minute apart.
   def create_user_orders(count, user_id: 1, start: Time.utc(2026, 12, 1))

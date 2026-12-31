@@ -1,5 +1,8 @@
-class OrdersController < ApplicationController
+class OrdersController < AuthenticatedController
   include CursorPagination
+
+  skip_before_action :require_authentication, only: :index
+  rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
   def index
     cursor = decode_cursor(:orders_cursor, params[:cursor], owner: user_id)
@@ -36,15 +39,21 @@ class OrdersController < ApplicationController
     else
       begin
         OrderKey.transaction do
-          key = OrderKey.create!(key: req_key, user_id: create_params[:user_id],
+          key = OrderKey.create!(key: req_key, user_id: current_user.id,
             order_params: create_params.to_h)
           status, body = begin
-            order = PurchaseTicket.(**create_params.to_h.symbolize_keys)
-            [201, order.as_json(only: %i[id event_id user_id])]
+            order = PurchaseTicket.(event_id: create_params[:event_id], quantity: create_params[:quantity],
+              user_id: current_user.id)
+            [ 201, order.as_json(only: %i[id event_id user_id status quantity amount_cents])
+              .merge("expires_at" => order.expires_at.utc.iso8601(6)) ]
           rescue PurchaseTicket::SoldOut
-            [409, { error: "sold_out" }]
+            [ 409, { error: "sold_out" } ]
           rescue PurchaseTicket::EventCancelled
             [ 422, { error: "event_cancelled" } ]
+          rescue PurchaseTicket::EventNotAvailable
+            [ 422, { error: "event_not_available" } ]
+          rescue PurchaseTicket::InvalidQuantity
+            [ 422, { error: "invalid_quantity" } ]
           end
           key.update!(order:, response_status: status, response_body: body)
         end
@@ -56,11 +65,11 @@ class OrdersController < ApplicationController
   end
 
   private
-  def find_key req_key
-    OrderKey.find_by(key: req_key, user_id: create_params[:user_id])
+  def find_key(req_key)
+    OrderKey.find_by(key: req_key, user_id: current_user.id)
   end
 
-  def same_key_flow key
+  def same_key_flow(key)
     if key.order_params == create_params.to_h
       render json: key.response_body, status: key.response_status
     else
@@ -69,7 +78,7 @@ class OrdersController < ApplicationController
   end
 
   def create_params
-    params.permit(%i[event_id user_id])
+    params.permit(:event_id, :quantity)
   end
 
   def user_id

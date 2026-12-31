@@ -37,7 +37,6 @@ class Order < ApplicationRecord
     end
   end
 
-  # ponytail: one ticket per order until FR-ORD-1 adds quantity
   def refund_or_cancel
     return false unless paid? || pending?
 
@@ -45,8 +44,8 @@ class Order < ApplicationRecord
       changed = Order.where(id:, status:)
         .update_all(status: paid? ? :refunded : :cancelled, updated_at: Time.current) == 1
       if changed
-        Event.where(id: event_id).where("tickets_remaining < capacity")
-          .update_all("tickets_remaining = tickets_remaining + 1")
+        Event.where(id: event_id)
+          .update_all([ "tickets_remaining = LEAST(capacity, tickets_remaining + ?)", quantity ])
       end
       changed
     end

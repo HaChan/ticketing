@@ -9,7 +9,7 @@ Follow the `rails-ruby-guide` skill. This file wins where the two disagree.
 - **Operations live in `app/businesses/`** and are called as `PurchaseTicket.(...)`, not `.call(...)`. Use one only for work beyond the database, or for interactions across several models. Logic that touches one model, even with a transaction or conditional SQL, is a method on that model (`event.update_details(...)`).
 - **The error format is the API contract; keep it.** Errors are `{ error: "snake_case_code" }` (e.g. `sold_out`, `invalid_cursor`) or a bare status with `head`. Don't switch to `{ errors: [...] }`.
 - **JSON is rendered inline with `render json:`.** No jbuilder.
-- **Auth:** controllers that need a login (`Authorization: Bearer <token>`) inherit `AuthenticatedController`; public ones inherit `ApplicationController`. A mixed controller inherits `AuthenticatedController` and skips `require_authentication` for its public actions. Read the user with `current_user`, and check roles with the `User` role enum (`current_user.organizer?`), not by comparing `role` strings. Orders still take `user_id` from params or the path until M3.
+- **Auth:** controllers that need a login (`Authorization: Bearer <token>`) inherit `AuthenticatedController`; public ones inherit `ApplicationController`. A mixed controller inherits `AuthenticatedController` and skips `require_authentication` for its public actions. Read the user with `current_user`, and check roles with the `User` role enum (`current_user.organizer?`), not by comparing `role` strings. `POST /orders` takes the user from the session; `GET /users/:user_id/orders` still takes `user_id` from the path until FR-ORD-6.
 - The specs are in `docs/srs.md`.
 
 ## Commands

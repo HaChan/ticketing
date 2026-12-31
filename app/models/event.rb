@@ -20,9 +20,11 @@ class Event < ApplicationRecord
     end
 
     # Paid orders only (FR-ORD-7). 'paid' is a literal so the partial index orders_paid_event_created_cov applies.
+    # ponytail: quantity is not in that index's INCLUDE, so each paid order is read from the table;
+    # add it there if /organizer/events gets slow.
     def with_sales
       select("events.*, sales.tickets_sold, sales.revenue_cents").joins(<<~SQL.squish)
-        CROSS JOIN LATERAL (SELECT COUNT(*) AS tickets_sold, COALESCE(SUM(amount_cents), 0)::bigint AS revenue_cents
+        CROSS JOIN LATERAL (SELECT COALESCE(SUM(quantity), 0) AS tickets_sold, COALESCE(SUM(amount_cents), 0)::bigint AS revenue_cents
           FROM orders WHERE orders.event_id = events.id AND orders.status = 'paid') sales
       SQL
     end

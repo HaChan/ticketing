@@ -5,35 +5,112 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   self.use_transactional_tests = false
 
   setup do
-    @event = create(:event)
+    @event = create(:event, :published)
+    @user = create(:user)
+    @token = create(:session, user: @user).token
   end
 
   teardown do
     OrderKey.delete_all
     Order.delete_all
     Event.delete_all
+    Session.delete_all
     User.delete_all
   end
 
-  test "new key, purchase succeeds" do
-    assert_difference -> { Order.count } => 1, -> { @event.reload.tickets_remaining } => -1 do
-      post_order key: new_key, event_id: @event.id, user_id: 1
+  test "new key, purchase holds tickets on a pending order" do
+    freeze_time
+
+    assert_difference -> { Order.count } => 1, -> { @event.reload.tickets_remaining } => -2 do
+      post_order key: new_key, event_id: @event.id, quantity: 2
     end
 
     assert_response 201
-    assert_equal({ "id" => Order.last.id, "event_id" => @event.id, "user_id" => 1 },
-      response.parsed_body.slice("id", "event_id", "user_id"))
+    assert_equal({ "id" => Order.last.id, "event_id" => @event.id, "user_id" => @user.id, "status" => "pending",
+      "quantity" => 2, "amount_cents" => 2000, "expires_at" => 15.minutes.from_now.utc.iso8601(6) },
+      response.parsed_body)
+  end
+
+  test "user_id in the body is ignored" do
+    other = create(:user)
+    key = new_key
+
+    post_order key:, event_id: @event.id, user_id: other.id
+
+    assert_response 201
+    assert_equal @user.id, Order.last.user_id
+    first = [ response.status, response.parsed_body ]
+
+    post_order key:, event_id: @event.id
+
+    assert_equal first, [ response.status, response.parsed_body ]
+    assert_equal 1, Order.count
+  end
+
+  test "no or unknown token gets 401" do
+    [ nil, "nope" ].each do |token|
+      assert_no_changes -> { [ Order.count, @event.reload.tickets_remaining ] }, token.inspect do
+        post_order key: new_key, event_id: @event.id, token:
+      end
+
+      assert_response 401, token.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, token.inspect)
+    end
   end
 
   test "new key, event sold out" do
     @event.update!(tickets_remaining: 0)
 
-    assert_no_difference -> { Order.count } do
+    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
       post_order key: new_key, event_id: @event.id
     end
 
     assert_response 409
     assert_equal({ "error" => "sold_out" }, response.parsed_body)
+  end
+
+  test "new key, fewer tickets left than quantity" do
+    @event.update!(tickets_remaining: 2)
+
+    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+      post_order key: new_key, event_id: @event.id, quantity: 3
+    end
+
+    assert_response 409
+    assert_equal({ "error" => "sold_out" }, response.parsed_body)
+  end
+
+  test "new key, draft event" do
+    draft = create(:event)
+
+    assert_no_difference [ -> { Order.count }, -> { draft.reload.tickets_remaining } ] do
+      post_order key: new_key, event_id: draft.id
+    end
+
+    assert_response 422
+    assert_equal({ "error" => "event_not_available" }, response.parsed_body)
+  end
+
+  test "new key, event already started" do
+    @event.update_columns(starts_at: 1.minute.ago)
+
+    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+      post_order key: new_key, event_id: @event.id
+    end
+
+    assert_response 422
+    assert_equal({ "error" => "event_not_available" }, response.parsed_body)
+  end
+
+  test "invalid quantity" do
+    [ 0, 11, nil, 2.5, "2" ].each do |quantity|
+      assert_no_changes -> { [ Order.count, @event.reload.tickets_remaining ] }, quantity.inspect do
+        post_order key: new_key, event_id: @event.id, quantity:
+      end
+
+      assert_response 422, quantity.inspect
+      assert_equal({ "error" => "invalid_quantity" }, response.parsed_body, quantity.inspect)
+    end
   end
 
   test "new key, unknown event" do
@@ -45,7 +122,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "missing Idempotency-Key header" do
-    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
+    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
       post_order key: nil, event_id: @event.id
     end
 
@@ -56,26 +133,57 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     key = new_key
     post_order key:, event_id: @event.id
     assert_response 201
-    first = [response.status, response.parsed_body]
+    first = [ response.status, response.parsed_body ]
 
-    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
+    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
       post_order key:, event_id: @event.id
     end
 
-    assert_equal first, [response.status, response.parsed_body]
+    assert_equal first, [ response.status, response.parsed_body ]
   end
 
   test "same key, different body" do
     key = new_key
-    other_event = create(:event, name: "Play")
+    other_event = create(:event, :published, name: "Play")
     post_order key:, event_id: @event.id
     assert_response 201
 
-    assert_no_difference [-> { Order.count }, -> { other_event.reload.tickets_remaining }] do
+    assert_no_difference [ -> { Order.count }, -> { other_event.reload.tickets_remaining } ] do
       post_order key:, event_id: other_event.id
     end
 
     assert_response 422
+  end
+
+  test "same key, different quantity" do
+    key = new_key
+    post_order key:, event_id: @event.id, quantity: 1
+    assert_response 201
+
+    post_order key:, event_id: @event.id, quantity: 2
+
+    assert_response 422
+    assert_equal 1, Order.count
+    assert_equal 9, @event.reload.tickets_remaining
+  end
+
+  test "same key from two users makes two orders" do
+    organizer = create(:user, :organizer)
+    organizer_token = create(:session, user: organizer).token
+    key = new_key
+
+    post_order key:, event_id: @event.id
+    assert_response 201
+    first = response.parsed_body
+
+    post_order key:, event_id: @event.id, token: organizer_token
+    assert_response 201
+    second = response.parsed_body
+
+    refute_equal first["id"], second["id"]
+    assert_equal [ @user.id, organizer.id ], [ first["user_id"], second["user_id"] ]
+    assert_equal 2, Order.count
+    assert_equal 8, @event.reload.tickets_remaining
   end
 
   test "same key, two requests at the same time" do
@@ -93,7 +201,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
         b = Thread.new { post_order(key:, event_id: @event.id, session: second) }
         sleep 0.2
         resume.set
-        [a.value, b.value]
+        [ a.value, b.value ]
       end
     end
 
@@ -101,6 +209,32 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal results[0], results[1]
     assert_equal 1, Order.count
     assert_equal 9, @event.reload.tickets_remaining
+  end
+
+  test "create allows 10 requests a minute per user, replays included, then 429" do
+    organizer_token = create(:session, user: create(:user, :organizer)).token
+    freeze_time
+    key = new_key
+
+    10.times do
+      post_order key:, event_id: @event.id
+      assert_response 201
+    end
+    assert_equal 1, Order.count
+
+    limited_key = new_key
+    post_order key: limited_key, event_id: @event.id
+
+    assert_response 429
+    assert_equal({ "error" => "rate_limited" }, response.parsed_body)
+    assert_equal 1, Order.count
+
+    post_order key: limited_key, event_id: @event.id, token: organizer_token
+    assert_response 201
+
+    travel 1.minute + 1.second
+    post_order key: new_key, event_id: @event.id
+    assert_response 201
   end
 
   # GET /users/:user_id/orders?cursor=&per=
@@ -111,7 +245,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     get_orders per: 2
 
     assert_response 200
-    assert_equal [newest.id, middle.id], order_ids
+    assert_equal [ newest.id, middle.id ], order_ids
     assert response.parsed_body["next_cursor"], "Expected a cursor to the next page"
     refute_includes order_ids, oldest.id
   end
@@ -123,7 +257,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     get_orders per: 2, cursor: response.parsed_body["next_cursor"]
 
     assert_response 200
-    assert_equal [oldest.id], order_ids
+    assert_equal [ oldest.id ], order_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
@@ -166,7 +300,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     3.times { create_user_orders(1, user_id: 2) }
     expected_ids = Order.where(user_id: 2).order(created_at: :desc, id: :desc).pluck(:id)
     collect_ids = []
-    params = {per: 2}
+    params = { per: 2 }
     next_cursor = nil
     loop do
       params[:cursor] = next_cursor if next_cursor
@@ -185,10 +319,10 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     older = create(:order, event: @event, created_at: start)
 
     get_orders per: 1
-    assert_equal [newer.id], order_ids
+    assert_equal [ newer.id ], order_ids
 
     get_orders per: 1, cursor: response.parsed_body["next_cursor"]
-    assert_equal [older.id], order_ids
+    assert_equal [ older.id ], order_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
@@ -293,9 +427,10 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   def order_ids = response.parsed_body["orders"].map { _1["id"] }
 
-  def post_order(key:, event_id:, user_id: 1, session: self)
-    headers = key ? { "Idempotency-Key" => key } : {}
-    session.post "/orders", params: { event_id:, user_id: }, headers:, as: :json
-    [session.response.status, session.response.body.presence && session.response.parsed_body]
+  # A nil quantity or token is left out of the request.
+  def post_order(key:, event_id:, quantity: 1, token: @token, session: self, **extra)
+    headers = { "Idempotency-Key" => key, "Authorization" => token && "Bearer #{token}" }.compact
+    session.post "/orders", params: { event_id:, quantity:, **extra }.compact, headers:, as: :json
+    [ session.response.status, session.response.body.presence && session.response.parsed_body ]
   end
 end

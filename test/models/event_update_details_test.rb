@@ -10,7 +10,7 @@ class EventUpdateDetailsTest < ActiveSupport::TestCase
   end
 
   test "lowering capacity while the last ticket is being bought is rejected" do
-    event = create(:event, capacity: 10, tickets_remaining: 1)
+    event = create(:event, :published, capacity: 10, tickets_remaining: 1)
     loaded = Event.find(event.id)
 
     result = race(event) { loaded.update_details(capacity: 9) }
@@ -23,7 +23,7 @@ class EventUpdateDetailsTest < ActiveSupport::TestCase
   end
 
   test "raising capacity during a purchase keeps the sale" do
-    event = create(:event, capacity: 10, tickets_remaining: 1)
+    event = create(:event, :published, capacity: 10, tickets_remaining: 1)
     loaded = Event.find(event.id)
 
     result = race(event) { loaded.update_details(capacity: 12) }
@@ -40,7 +40,7 @@ class EventUpdateDetailsTest < ActiveSupport::TestCase
   def race(event)
     locked = Concurrent::CountDownLatch.new(1)
     buyer = Thread.new do
-      PurchaseTicket.(event_id: event.id, user_id: 1, after_read: -> {
+      PurchaseTicket.(event_id: event.id, user_id: 1, quantity: 1, after_read: -> {
         locked.count_down
         wait_for_lock_waiter
       })

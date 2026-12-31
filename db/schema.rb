@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_31_130001) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -61,6 +61,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_130001) do
     t.datetime "expires_at"
     t.datetime "paid_at"
     t.string "payment_ref"
+    t.datetime "cancelled_at"
     t.index ["event_id", "created_at"], name: "index_orders_on_event_id_and_created_at"
     t.index ["event_id", "created_at"], name: "orders_paid_event_created_cov", where: "((status)::text = 'paid'::text)", include: ["amount_cents"]
     t.index ["user_id", "created_at", "id"], name: "orders_user_created_id_desc", order: { created_at: :desc, id: :desc }

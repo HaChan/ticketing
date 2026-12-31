@@ -55,6 +55,13 @@ class OrdersController < AuthenticatedController
     render json: { error: code }, status:
   end
 
+  def cancel
+    order = Order.find_by!(id: params[:id], user_id: current_user.id)
+    return render json: { error: "order_not_cancellable" }, status: :conflict unless order.cancel!
+
+    render json: { id: order.id, status: order.status, cancelled_at: order.cancelled_at.utc.iso8601(6) }
+  end
+
   private
 
   def find_key(req_key)

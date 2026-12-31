@@ -598,6 +598,109 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal [[order.id, "ref_lost"]], OrphanedPayment.pluck(:order_id, :payment_ref)
   end
 
+  # POST /orders/:id/cancel
+
+  test "cancel: pending order is cancelled and its tickets go back" do
+    freeze_time
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(quantity: 2)
+
+    post_cancel order
+
+    assert_response 200
+    assert_equal(
+      { "id" => order.id, "status" => "cancelled", "cancelled_at" => Time.current.utc.iso8601(6) },
+      response.parsed_body,
+    )
+    assert_equal Time.current, order.reload.cancelled_at
+    assert_equal 7, @event.reload.tickets_remaining
+  end
+
+  test "cancel: repeat cancel gets 409 and releases once" do
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(quantity: 2)
+    post_cancel order
+    assert_response 200
+    cancelled_at = order.reload.cancelled_at
+
+    travel 1.second
+    post_cancel order
+
+    assert_response 409
+    assert_equal({ "error" => "order_not_cancellable" }, response.parsed_body)
+    assert_equal cancelled_at, order.reload.cancelled_at
+    assert_equal 7, @event.reload.tickets_remaining
+  end
+
+  test "cancel: paid, expired or refunded order gets 409 and keeps its tickets" do
+    @event.update!(tickets_remaining: 5)
+
+    %w[paid expired refunded].each do |status|
+      order = create_pending_order(status:, quantity: 2)
+
+      post_cancel order
+
+      assert_response 409, status
+      assert_equal({ "error" => "order_not_cancellable" }, response.parsed_body, status)
+      assert_equal status, order.reload.status
+      assert_nil order.cancelled_at, status
+      assert_equal 5, @event.reload.tickets_remaining, status
+    end
+  end
+
+  test "cancel: pending order past expires_at or on a cancelled event can still be cancelled" do
+    @event.update!(tickets_remaining: 5)
+    cancelled_event = create(:event, :published, tickets_remaining: 5)
+    cancelled_event.update_columns(status: "cancelled")
+    overdue = create_pending_order(quantity: 2, expires_at: 1.second.ago)
+    orphaned = create(:order, event: cancelled_event, user_id: @user.id, quantity: 2)
+
+    [overdue, orphaned].each do |order|
+      post_cancel order
+
+      assert_response 200, order.inspect
+      assert_equal "cancelled", order.reload.status
+      assert_equal 7, order.event.reload.tickets_remaining
+    end
+  end
+
+  test "cancel: another buyer's order or an unknown id gets 404" do
+    post_cancel create_pending_order
+    assert_response 200, "control: the buyer's own order is cancellable"
+    @event.update!(tickets_remaining: 5)
+    other = create_pending_order(user_id: create(:user).id, quantity: 2)
+
+    [other, 0].each do |order|
+      post_cancel order
+
+      assert_response 404, order.inspect
+    end
+    assert_equal "pending", other.reload.status
+    assert_equal 5, @event.reload.tickets_remaining
+  end
+
+  test "cancel: no or unknown auth token gets 401" do
+    order = create_pending_order
+
+    [nil, "nope"].each do |auth|
+      post_cancel(order, auth:)
+
+      assert_response 401, auth.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, auth.inspect)
+    end
+    assert_equal "pending", order.reload.status
+  end
+
+  test "cancel: an organizer cancels their own order" do
+    organizer = create(:user, :organizer)
+    order = create_pending_order(user_id: organizer.id)
+
+    post_cancel order, auth: create(:session, user: organizer).token
+
+    assert_response 200
+    assert_equal "cancelled", order.reload.status
+  end
+
   private
 
   def new_key = SecureRandom.uuid
@@ -610,6 +713,11 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   def post_pay(order, token: "tok_ok", auth: @token)
     headers = { "Authorization" => auth && "Bearer #{auth}" }.compact
     post "/orders/#{order.try(:id) || order}/pay", params: { payment_token: token }.compact, headers:, as: :json
+  end
+
+  def post_cancel(order, auth: @token)
+    headers = { "Authorization" => auth && "Bearer #{auth}" }.compact
+    post "/orders/#{order.try(:id) || order}/cancel", headers:, as: :json
   end
 
   # Oldest first, one minute apart.

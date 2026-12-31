@@ -21,4 +21,13 @@ class OrderTest < ActiveSupport::TestCase
     assert_equal "cancelled", order.reload.status
     assert_equal 10, event.reload.tickets_remaining
   end
+
+  test "refund_or_cancel returns the order's quantity" do
+    event = create(:event, capacity: 10, tickets_remaining: 5)
+    order = create(:order, event:, status: "paid", quantity: 3)
+
+    assert_equal true, order.refund_or_cancel
+    assert_equal "refunded", order.reload.status
+    assert_equal 8, event.reload.tickets_remaining
+  end
 end

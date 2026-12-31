@@ -9,5 +9,9 @@ FactoryBot.define do
     time_zone { "UTC" }
     price_cents { 1000 }
     capacity { 10 }
+
+    trait :published do
+      status { "published" }
+    end
   end
 end

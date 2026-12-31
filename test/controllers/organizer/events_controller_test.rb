@@ -171,6 +171,18 @@ module Organizer
       assert_equal 100, response.parsed_body["events"].size
     end
 
+    test "tickets_sold counts tickets, not orders" do
+      org = create(:user, :organizer)
+      event = create(:event, :published, organizer: org)
+      create(:order, event:, status: "paid", quantity: 3, amount_cents: 3000)
+      create(:order, event:, status: "paid", amount_cents: 1000)
+
+      list token: create(:session, user: org).token
+
+      assert_response 200
+      assert_equal [ 4, 4000 ], response.parsed_body["events"].first.values_at("tickets_sold", "revenue_cents")
+    end
+
     private
 
     def list(token: nil, **params) = get("/organizer/events", params:, headers: token ? { "Authorization" => "Bearer #{token}" } : {})

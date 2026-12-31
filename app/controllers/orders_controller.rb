@@ -1,5 +1,15 @@
-class OrdersController < ApplicationController
+class OrdersController < AuthenticatedController
   include CursorPagination
+
+  PURCHASE_ERRORS = {
+    PurchaseTicket::SoldOut => [ 409, "sold_out" ],
+    PurchaseTicket::EventCancelled => [ 422, "event_cancelled" ],
+    PurchaseTicket::EventNotAvailable => [ 422, "event_not_available" ],
+    PurchaseTicket::InvalidQuantity => [ 422, "invalid_quantity" ]
+  }.freeze
+
+  skip_before_action :require_authentication, only: :index
+  rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
   def index
     cursor = decode_cursor(:orders_cursor, params[:cursor], owner: user_id)
@@ -22,54 +32,44 @@ class OrdersController < ApplicationController
 
   def create
     req_key = request.headers["Idempotency-Key"]
-    unless req_key
-      head 400
-      return
-    end
-    unless Event.where(id: create_params[:event_id]).exists?
-      head 404
-      return
-    end
-    key = find_key(req_key)
-    if key
-      same_key_flow key
-    else
-      begin
-        OrderKey.transaction do
-          key = OrderKey.create!(key: req_key, user_id: create_params[:user_id],
-            order_params: create_params.to_h)
-          status, body = begin
-            order = PurchaseTicket.(**create_params.to_h.symbolize_keys)
-            [201, order.as_json(only: %i[id event_id user_id])]
-          rescue PurchaseTicket::SoldOut
-            [409, { error: "sold_out" }]
-          rescue PurchaseTicket::EventCancelled
-            [ 422, { error: "event_cancelled" } ]
-          end
-          key.update!(order:, response_status: status, response_body: body)
-        end
-        render json: key.response_body, status: key.response_status
-      rescue ActiveRecord::RecordNotUnique
-        same_key_flow find_key(req_key)
-      end
-    end
+    return head :bad_request unless req_key
+    return head :not_found unless Event.exists?(create_params[:event_id])
+
+    key = find_key(req_key) || purchase_and_save_response(req_key)
+    return head :unprocessable_entity unless key.order_params == create_params.to_h
+
+    render json: key.response_body, status: key.response_status
   end
 
   private
-  def find_key req_key
-    OrderKey.find_by(key: req_key, user_id: create_params[:user_id])
+
+  def find_key(req_key)
+    OrderKey.find_by(key: req_key, user_id: current_user.id)
   end
 
-  def same_key_flow key
-    if key.order_params == create_params.to_h
-      render json: key.response_body, status: key.response_status
-    else
-      head 422
+  def purchase_and_save_response(req_key)
+    OrderKey.transaction do
+      key = OrderKey.create!(key: req_key, user_id: current_user.id, order_params: create_params.to_h)
+      order, status, body = purchase_response
+      key.update!(order:, response_status: status, response_body: body)
+      key
     end
+  rescue ActiveRecord::RecordNotUnique
+    find_key(req_key)
+  end
+
+  def purchase_response
+    order = PurchaseTicket.(event_id: create_params[:event_id], quantity: create_params[:quantity],
+      user_id: current_user.id)
+    [ order, 201, order.as_json(only: %i[id event_id user_id status quantity amount_cents])
+      .merge("expires_at" => order.expires_at.utc.iso8601(6)) ]
+  rescue *PURCHASE_ERRORS.keys => e
+    status, code = PURCHASE_ERRORS.fetch(e.class)
+    [ nil, status, { error: code } ]
   end
 
   def create_params
-    params.permit(%i[event_id user_id])
+    params.permit(:event_id, :quantity)
   end
 
   def user_id

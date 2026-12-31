@@ -76,9 +76,10 @@ class OrderTest < ActiveSupport::TestCase
   def assert_waits_behind_pay
     event = create(:event, capacity: 10, tickets_remaining: 5)
     order = create(:order, event:, quantity: 2)
+    copy = Order.find(order.id) # loaded while pending: a slow thread start mustn't see the paid order
     go = Concurrent::Event.new
     pay = pay_holding_event_lock(order, go)
-    cancel = in_thread { yield Order.find(order.id) }
+    cancel = in_thread { yield copy }
 
     # nil while blocked; a thread that finished early shows what it returned or raised
     assert_nil cancel.join(0.3)&.value

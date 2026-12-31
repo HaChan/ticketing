@@ -59,6 +59,7 @@ class OrdersController < AuthenticatedController
     order = Order.find_by!(id: params[:id], user_id: current_user.id)
     return render json: { error: "order_not_cancellable" }, status: :conflict unless order.cancel!
 
+    order.reload # cancel! writes with update_all, which leaves this copy stale
     render json: { id: order.id, status: order.status, cancelled_at: order.cancelled_at.utc.iso8601(6) }
   end
 

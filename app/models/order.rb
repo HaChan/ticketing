@@ -58,9 +58,7 @@ class Order < ApplicationRecord
   end
 
   def cancel!
-    cancelled = release(:pending, status: :cancelled, cancelled_at: Time.current)
-    reload if cancelled
-    cancelled
+    release(:pending, status: :cancelled, cancelled_at: Time.current)
   end
 
   def refund_or_cancel

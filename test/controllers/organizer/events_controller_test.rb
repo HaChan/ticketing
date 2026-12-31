@@ -11,7 +11,7 @@ module Organizer
       past = create(:event, organizer: org, status: "published", created_at: 1.day.ago)
       past.update_columns(starts_at: 1.day.ago)
       foreign = create(:event, organizer: other)
-      { "paid" => [ 500, 700 ], "pending" => [ 1100 ], "refunded" => [ 1300 ] }.each do |status, amounts|
+      { "paid" => [500, 700], "pending" => [1100], "refunded" => [1300] }.each do |status, amounts|
         amounts.each { |amount_cents| create(:order, event: published, status:, amount_cents:) }
       end
       create(:order, event: cancelled, status: "paid", amount_cents: 900)
@@ -25,14 +25,14 @@ module Organizer
         { "id" => past.id, "status" => "published", "tickets_sold" => 0, "revenue_cents" => 0 },
         { "id" => cancelled.id, "status" => "cancelled", "tickets_sold" => 1, "revenue_cents" => 900 },
         { "id" => published.id, "status" => "published", "tickets_sold" => 2, "revenue_cents" => 1200 },
-        { "id" => draft.id, "status" => "draft", "tickets_sold" => 0, "revenue_cents" => 0 }
+        { "id" => draft.id, "status" => "draft", "tickets_sold" => 0, "revenue_cents" => 0 },
       ], body["events"].map { _1.slice("id", "status", "tickets_sold", "revenue_cents") }
       assert_equal({
         "id" => published.id, "organizer_id" => org.id, "name" => "Concert", "description" => "Live show",
         "venue" => "Main hall", "starts_at" => published.reload.starts_at.utc.iso8601(6), "time_zone" => "UTC",
         "price_cents" => 1000, "capacity" => 10, "tickets_remaining" => 10, "status" => "published",
-        "tickets_sold" => 2, "revenue_cents" => 1200
-      }, body["events"].find { _1["id"] == published.id })
+        "tickets_sold" => 2, "revenue_cents" => 1200,
+      }, body["events"].find { _1["id"] == published.id },)
       assert_nil body["next_cursor"]
     end
 
@@ -58,7 +58,7 @@ module Organizer
         break if cursor.nil? || requests > 3
       end
 
-      assert_equal [ e3.id, e2.id, e1.id ], ids
+      assert_equal [e3.id, e2.id, e1.id], ids
       assert_equal 3, requests
     end
 
@@ -76,12 +76,12 @@ module Organizer
       assert other_cursor, "Expected a next_cursor for the other organizer"
 
       [
-        [ { per: "0" }, "invalid_per_page" ],
-        [ { per: "-1" }, "invalid_per_page" ],
-        [ { per: "abc" }, "invalid_per_page" ],
-        [ { cursor: "nope" }, "invalid_cursor" ],
-        [ { cursor: other_cursor }, "invalid_cursor" ],
-        [ { per: "0", cursor: "nope" }, "invalid_per_page" ]
+        [{ per: "0" }, "invalid_per_page"],
+        [{ per: "-1" }, "invalid_per_page"],
+        [{ per: "abc" }, "invalid_per_page"],
+        [{ cursor: "nope" }, "invalid_cursor"],
+        [{ cursor: other_cursor }, "invalid_cursor"],
+        [{ per: "0", cursor: "nope" }, "invalid_per_page"],
       ].each do |params, error|
         list token:, **params
 
@@ -93,7 +93,7 @@ module Organizer
     test "missing, unknown or expired token gets 401" do
       expired = create(:session, user: create(:user, :organizer)).token
 
-      [ nil, "nope" ].each do |token|
+      [nil, "nope"].each do |token|
         list token: token
 
         assert_response 401, token.inspect
@@ -143,12 +143,12 @@ module Organizer
       older = create(:event, organizer: org, created_at: 2.days.ago)
       newer = create(:event, organizer: org, created_at: 1.day.ago)
       cursor = Rails.application.message_verifier(:organizer_events_cursor)
-        .generate([ org.id, newer.reload.created_at.utc.iso8601(6), newer.id ])
+        .generate([org.id, newer.reload.created_at.utc.iso8601(6), newer.id])
 
       list(token:, per: 1, cursor:)
 
       assert_response 200
-      assert_equal [ older.id ], response.parsed_body["events"].map { _1["id"] }
+      assert_equal [older.id], response.parsed_body["events"].map { _1["id"] }
       assert_nil response.parsed_body["next_cursor"]
     end
 
@@ -156,10 +156,10 @@ module Organizer
       org = create(:user, :organizer)
       token = create(:session, user: org).token
       now = Time.current
-      Event.insert_all(101.times.map { |i|
+      Event.insert_all(101.times.map do |i|
         { organizer_id: org.id, name: "E#{i}", description: "d", venue: "v", starts_at: now + (i + 1).hours,
-          time_zone: "UTC", price_cents: 0, capacity: 1, tickets_remaining: 1, status: "published" }
-      })
+          time_zone: "UTC", price_cents: 0, capacity: 1, tickets_remaining: 1, status: "published", }
+      end)
 
       list token: token
 
@@ -180,7 +180,7 @@ module Organizer
       list token: create(:session, user: org).token
 
       assert_response 200
-      assert_equal [ 4, 4000 ], response.parsed_body["events"].first.values_at("tickets_sold", "revenue_cents")
+      assert_equal [4, 4000], response.parsed_body["events"].first.values_at("tickets_sold", "revenue_cents")
     end
 
     private

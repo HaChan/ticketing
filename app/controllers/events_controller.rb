@@ -53,18 +53,13 @@ class EventsController < AuthenticatedController
   end
 
   def index
-    cursor = decode_cursor(:events_cursor, params[:cursor])
-    return render json: { error: "invalid_per_page" }, status: :bad_request unless per
-    return render json: { error: "invalid_cursor" },
-      status: :bad_request if params[:cursor].present? && cursor.nil?
-
-    result = Event.upcoming_page(cursor:, per: per + 1).to_a
-    page = result.first(per)
-    next_cursor = encode_cursor(:events_cursor, page.last.starts_at, page.last.id) if result.size > per
-    render json: { events: page.map(&:as_public_json), next_cursor: }
+    render_page(:events, :events_cursor, by: :starts_at, as: :as_public_json) do |cursor, limit|
+      Event.upcoming_page(cursor:, per: limit)
+    end
   end
 
   private
+
   def event_params
     params.permit(:name, :description, :venue, :starts_at, :time_zone, :price_cents, :capacity)
   end

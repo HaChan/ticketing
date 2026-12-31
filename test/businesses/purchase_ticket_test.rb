@@ -13,7 +13,7 @@ class PurchaseTicketTest < ActiveSupport::TestCase
       end,
       Thread.new do
         PurchaseTicket.(event_id: event.id, user_id: 2, quantity: 1, after_read: -> { barrier.wait 1 })
-      end
+      end,
     ]
     results = threads.map do |t|
       begin
@@ -32,7 +32,7 @@ class PurchaseTicketTest < ActiveSupport::TestCase
     event = create(:event, :published, tickets_remaining: 3)
     barrier = Concurrent::CyclicBarrier.new(2)
 
-    threads = [ 1, 2 ].map do |user_id|
+    threads = [1, 2].map do |user_id|
       Thread.new do
         PurchaseTicket.(event_id: event.id, user_id:, quantity: 2, after_read: -> { barrier.wait 1 })
       end
@@ -43,7 +43,7 @@ class PurchaseTicketTest < ActiveSupport::TestCase
       e
     end
 
-    assert_equal [ [ 2, "pending" ] ], Order.pluck(:quantity, :status)
+    assert_equal [[2, "pending"]], Order.pluck(:quantity, :status)
     assert_equal 1, results.count { _1.is_a?(PurchaseTicket::SoldOut) }
     assert_equal 1, event.reload.tickets_remaining
   end

@@ -18,7 +18,7 @@ class EventUpdateDetailsTest < ActiveSupport::TestCase
     assert_not result
     assert_equal :capacity, loaded.errors.first.attribute
     event.reload
-    assert_equal [ 10, 0 ], [ event.capacity, event.tickets_remaining ]
+    assert_equal [10, 0], [event.capacity, event.tickets_remaining]
     assert_equal 1, Order.count
   end
 
@@ -30,7 +30,7 @@ class EventUpdateDetailsTest < ActiveSupport::TestCase
 
     assert result
     event.reload
-    assert_equal [ 12, 2 ], [ event.capacity, event.tickets_remaining ]
+    assert_equal [12, 2], [event.capacity, event.tickets_remaining]
     assert_equal 1, Order.count
   end
 
@@ -43,7 +43,7 @@ class EventUpdateDetailsTest < ActiveSupport::TestCase
       PurchaseTicket.(event_id: event.id, user_id: 1, quantity: 1, after_read: -> {
         locked.count_down
         wait_for_lock_waiter
-      })
+      },)
     end
     locked.wait(2)
     yield

@@ -45,9 +45,9 @@ namespace :lab do
     conn.execute("ANALYZE orders")
 
     puts "Seeded in #{(Time.now - started).round(1)} s"
-    puts "orders:    #{conn.select_value('SELECT count(*) FROM orders')}"
-    puts "hot event  (id 1):    #{conn.select_value('SELECT count(*) FROM orders WHERE event_id = 1')} orders"
-    puts "cold event (id 1000): #{conn.select_value('SELECT count(*) FROM orders WHERE event_id = 1000')} orders"
-    puts "heavy user (id 1):    #{conn.select_value('SELECT count(*) FROM orders WHERE user_id = 1')} orders"
+    puts "orders:    #{conn.select_value("SELECT count(*) FROM orders")}"
+    puts "hot event  (id 1):    #{conn.select_value("SELECT count(*) FROM orders WHERE event_id = 1")} orders"
+    puts "cold event (id 1000): #{conn.select_value("SELECT count(*) FROM orders WHERE event_id = 1000")} orders"
+    puts "heavy user (id 1):    #{conn.select_value("SELECT count(*) FROM orders WHERE user_id = 1")} orders"
   end
 end

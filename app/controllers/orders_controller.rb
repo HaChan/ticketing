@@ -15,11 +15,12 @@ class OrdersController < AuthenticatedController
     PaymentGateway::Unavailable => [503, "payment_unavailable"],
   }.freeze
 
-  skip_before_action :require_authentication, only: :index
   rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
   def index
-    cursor = decode_cursor(:orders_cursor, params[:cursor], owner: user_id)
+    user_id = current_user.id
+    owner = user_id.to_s # a String, so cursors issued under /users/:user_id/orders still verify
+    cursor = decode_cursor(:orders_cursor, params[:cursor], owner:)
     return render json: { error: "invalid_per_page" }, status: :bad_request unless per
     return render json: { error: "invalid_cursor" },
       status: :bad_request if params[:cursor].present? && cursor.nil?
@@ -27,8 +28,13 @@ class OrdersController < AuthenticatedController
     result = Order.page_after(user_id, cursor:, per: per + 1).to_a
     render json: {
       orders: result.first(per).map { |order| order_json(order) },
-      next_cursor: next_cursor(:orders_cursor, result, by: :created_at, owner: user_id),
+      next_cursor: next_cursor(:orders_cursor, result, by: :created_at, owner:),
     }
+  end
+
+  def show
+    order = Order.find_by!(id: params[:id], user_id: current_user.id)
+    render json: order_detail_json(order)
   end
 
   def create
@@ -95,11 +101,16 @@ class OrdersController < AuthenticatedController
       amount_cents: order.amount_cents, created_at: order.created_at.utc.iso8601(6), }
   end
 
-  def create_params
-    params.permit(:event_id, :quantity)
+  def order_detail_json(order)
+    order_json(order).merge(
+      quantity: order.quantity,
+      expires_at: order.expires_at&.utc&.iso8601(6),
+      paid_at: order.paid_at&.utc&.iso8601(6),
+      cancelled_at: order.cancelled_at&.utc&.iso8601(6),
+    )
   end
 
-  def user_id
-    params[:user_id]
+  def create_params
+    params.permit(:event_id, :quantity)
   end
 end

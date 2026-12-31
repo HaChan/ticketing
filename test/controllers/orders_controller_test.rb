@@ -439,8 +439,10 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     post_pay order
 
     assert_response 200
-    assert_equal({ "id" => order.id, "status" => "paid", "paid_at" => nil, "payment_ref" => nil },
-      response.parsed_body)
+    assert_equal(
+      { "id" => order.id, "status" => "paid", "paid_at" => nil, "payment_ref" => nil },
+      response.parsed_body,
+    )
   end
 
   test "pay: already paid answers 200 with the same body and no charge" do

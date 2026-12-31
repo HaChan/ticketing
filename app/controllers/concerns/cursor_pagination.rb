@@ -1,17 +1,7 @@
 module CursorPagination
   private
 
-  def render_page(name, purpose, by:, as:, owner: nil)
-    return render json: { error: "invalid_per_page" }, status: :bad_request unless per
-
-    cursor = decode_cursor(purpose, params[:cursor], owner:)
-    return render json: { error: "invalid_cursor" }, status: :bad_request if params[:cursor].present? && cursor.nil?
-
-    rows = yield(cursor, per + 1).to_a
-    render json: { name => rows.first(per).map(&as), next_cursor: next_cursor(purpose, rows, by:, owner:) }
-  end
-
-  def next_cursor(purpose, rows, by:, owner:)
+  def next_cursor(purpose, rows, by:, owner: nil)
     return if rows.size <= per
 
     last = rows[per - 1]

@@ -12,7 +12,6 @@ module CursorPagination
     end
   end
 
-  # The payload is [owner (if any), time, id]. Cursors already issued use this shape, so keep it.
   def encode_cursor(purpose, time, id, owner: nil)
     Rails.application.message_verifier(purpose).generate([ *Array(owner), time.utc.iso8601(6), id ])
   end

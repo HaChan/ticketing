@@ -43,12 +43,12 @@ class Event < ApplicationRecord
     true
   end
 
-  def publish
+  def publish!
     Event.where(id:, status: :draft).update_all(status: :published, updated_at: Time.current)
     reload.published?
   end
 
-  def cancel
+  def cancel!
     Event.where(id:, status: :published).update_all(status: :cancelled, updated_at: Time.current)
     reload.cancelled?
   end

@@ -29,14 +29,14 @@ class EventsController < AuthenticatedController
 
   def publish
     event = current_user.events.find(params[:id])
-    return render json: { error: "invalid_status" }, status: :conflict unless event.publish
+    return render json: { error: "invalid_status" }, status: :conflict unless event.publish!
 
     render json: event
   end
 
   def cancel
     event = current_user.events.find(params[:id])
-    return render json: { error: "invalid_status" }, status: :conflict unless event.cancel
+    return render json: { error: "invalid_status" }, status: :conflict unless event.cancel!
 
     CancelEventOrdersJob.perform_later(event_id: event.id)
     render json: event

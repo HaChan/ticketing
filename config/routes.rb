@@ -2,7 +2,9 @@ Rails.application.routes.draw do
   get "up" => "rails/health#show", as: :rails_health_check
 
   # root "posts#index"
-  resources :orders, only: %i[create]
+  resources :orders, only: %i[create] do
+    post :pay, on: :member
+  end
   resources :events, only: %i[index create show update] do
     member do
       post :publish

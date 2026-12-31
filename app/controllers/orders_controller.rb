@@ -8,6 +8,13 @@ class OrdersController < AuthenticatedController
     PurchaseTicket::InvalidQuantity => [422, "invalid_quantity"],
   }.freeze
 
+  PAY_ERRORS = {
+    PayOrder::NotPayable => [409, "order_not_payable"],
+    PayOrder::InvalidPaymentToken => [422, "invalid_payment_token"],
+    PaymentGateway::Declined => [402, "payment_declined"],
+    PaymentGateway::Unavailable => [503, "payment_unavailable"],
+  }.freeze
+
   skip_before_action :require_authentication, only: :index
   rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
@@ -33,6 +40,19 @@ class OrdersController < AuthenticatedController
     return head :unprocessable_entity unless key.order_params == create_params.to_h
 
     render json: key.response_body, status: key.response_status
+  end
+
+  def pay
+    order = PayOrder.(
+      order: Order.find_by!(id: params[:id], user_id: current_user.id),
+      payment_token: params[:payment_token],
+    )
+    render json: {
+      id: order.id, status: order.status, paid_at: order.paid_at&.utc&.iso8601(6), payment_ref: order.payment_ref,
+    }
+  rescue *PAY_ERRORS.keys => e
+    status, code = PAY_ERRORS.fetch(e.class)
+    render json: { error: code }, status:
   end
 
   private

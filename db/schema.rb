@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_31_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_130001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -59,12 +59,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_120000) do
     t.bigint "amount_cents", default: 0, null: false
     t.integer "quantity", default: 1, null: false
     t.datetime "expires_at"
+    t.datetime "paid_at"
+    t.string "payment_ref"
     t.index ["event_id", "created_at"], name: "index_orders_on_event_id_and_created_at"
     t.index ["event_id", "created_at"], name: "orders_paid_event_created_cov", where: "((status)::text = 'paid'::text)", include: ["amount_cents"]
     t.index ["user_id", "created_at", "id"], name: "orders_user_created_id_desc", order: { created_at: :desc, id: :desc }
     t.check_constraint "amount_cents >= 0", name: "orders_amount_cents_non_negative"
     t.check_constraint "quantity >= 1 AND quantity <= 10", name: "orders_quantity_range"
-    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'paid'::character varying, 'refunded'::character varying, 'cancelled'::character varying]::text[])", name: "orders_status_check"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'paid'::character varying, 'refunded'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[])", name: "orders_status_check"
+  end
+
+  create_table "orphaned_payments", force: :cascade do |t|
+    t.bigint "order_id", null: false
+    t.string "payment_ref", null: false
+    t.datetime "refunded_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["order_id"], name: "index_orphaned_payments_on_order_id"
+    t.index ["payment_ref"], name: "index_orphaned_payments_on_payment_ref", unique: true
   end
 
   create_table "sessions", force: :cascade do |t|
@@ -93,5 +105,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_120000) do
   add_foreign_key "events", "users", column: "organizer_id"
   add_foreign_key "order_keys", "orders"
   add_foreign_key "orders", "events"
+  add_foreign_key "orphaned_payments", "orders"
   add_foreign_key "sessions", "users"
 end

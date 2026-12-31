@@ -35,7 +35,7 @@ class OrdersController < AuthenticatedController
     return head :bad_request unless req_key
     return head :not_found unless Event.exists?(create_params[:event_id])
 
-    key = find_key(req_key) || store_key(req_key)
+    key = find_key(req_key) || purchase_and_save_response(req_key)
     return head :unprocessable_entity unless key.order_params == create_params.to_h
 
     render json: key.response_body, status: key.response_status
@@ -47,7 +47,7 @@ class OrdersController < AuthenticatedController
     OrderKey.find_by(key: req_key, user_id: current_user.id)
   end
 
-  def store_key(req_key)
+  def purchase_and_save_response(req_key)
     OrderKey.transaction do
       key = OrderKey.create!(key: req_key, user_id: current_user.id, order_params: create_params.to_h)
       order, status, body = purchase_response

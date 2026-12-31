@@ -12,7 +12,7 @@ class SignupsControllerTest < ActionDispatch::IntegrationTest
     assert_kind_of String, body["token"]
     assert_predicate body["token"], :present?
     assert_equal({ "id" => User.last.id, "email" => "buyer@example.com", "role" => "buyer", "time_zone" => "UTC" },
-      body["user"])
+      body["user"],)
     assert User.last.authenticate("a" * 12)
   end
 

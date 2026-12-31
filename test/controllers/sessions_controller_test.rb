@@ -24,7 +24,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_no_difference -> { ::Session.count } do
       [
         { email: "buyer@example.com", password: "b" * 12 },
-        { email: "nobody@example.com", password: "a" * 12 }
+        { email: "nobody@example.com", password: "a" * 12 },
       ].each do |params|
         post_session params
 
@@ -41,7 +41,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
         { email: "buyer@example.com" },
         { email: "buyer@example.com", password: "" },
         { email: "buyer@example.com", password: 123 },
-        { email: [ "buyer@example.com" ], password: { x: 1 } }
+        { email: ["buyer@example.com"], password: { x: 1 } },
       ].each do |params|
         post_session params
 
@@ -83,7 +83,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
         "Bearer ",
         "Bearer nope",
         ActionController::HttpAuthentication::Basic.encode_credentials("buyer@example.com", "a" * 12),
-        "Bearer #{s.token_digest}"
+        "Bearer #{s.token_digest}",
       ].each do |authorization|
         delete_session headers: { "Authorization" => authorization }.compact
 

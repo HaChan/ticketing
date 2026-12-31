@@ -7,7 +7,7 @@ class SignUp
       User.transaction do
         user = User.create!(email:, password:, role:)
         session = user.sessions.create!(ip_address:, user_agent:)
-        [ user, session.token ]
+        [user, session.token]
       end
     rescue ActiveRecord::RecordNotUnique
       raise EmailTaken

@@ -2,10 +2,10 @@ class OrdersController < AuthenticatedController
   include CursorPagination
 
   PURCHASE_ERRORS = {
-    PurchaseTicket::SoldOut => [ 409, "sold_out" ],
-    PurchaseTicket::EventCancelled => [ 422, "event_cancelled" ],
-    PurchaseTicket::EventNotAvailable => [ 422, "event_not_available" ],
-    PurchaseTicket::InvalidQuantity => [ 422, "invalid_quantity" ]
+    PurchaseTicket::SoldOut => [409, "sold_out"],
+    PurchaseTicket::EventCancelled => [422, "event_cancelled"],
+    PurchaseTicket::EventNotAvailable => [422, "event_not_available"],
+    PurchaseTicket::InvalidQuantity => [422, "invalid_quantity"],
   }.freeze
 
   skip_before_action :require_authentication, only: :index
@@ -18,15 +18,9 @@ class OrdersController < AuthenticatedController
       status: :bad_request if params[:cursor].present? && cursor.nil?
 
     result = Order.page_after(user_id, cursor:, per: per + 1).to_a
-    page = result.first(per)
-    next_cursor = encode_cursor(:orders_cursor, page.last.created_at, page.last.id, owner: user_id) if result.size > per
-
     render json: {
-      orders: page.map do |order|
-        { id: order.id, user_id: order.user_id, event_id: order.event_id, status: order.status,
-          amount_cents: order.amount_cents, created_at: order.created_at.utc.iso8601(6) }
-      end,
-      next_cursor: next_cursor
+      orders: result.first(per).map { |order| order_json(order) },
+      next_cursor: next_cursor(:orders_cursor, result, by: :created_at, owner: user_id),
     }
   end
 
@@ -60,12 +54,17 @@ class OrdersController < AuthenticatedController
 
   def purchase_response
     order = PurchaseTicket.(event_id: create_params[:event_id], quantity: create_params[:quantity],
-      user_id: current_user.id)
-    [ order, 201, order.as_json(only: %i[id event_id user_id status quantity amount_cents])
-      .merge("expires_at" => order.expires_at.utc.iso8601(6)) ]
+      user_id: current_user.id,)
+    [order, 201, order.as_json(only: %i[id event_id user_id status quantity amount_cents])
+      .merge("expires_at" => order.expires_at.utc.iso8601(6)),]
   rescue *PURCHASE_ERRORS.keys => e
     status, code = PURCHASE_ERRORS.fetch(e.class)
-    [ nil, status, { error: code } ]
+    [nil, status, { error: code }]
+  end
+
+  def order_json(order)
+    { id: order.id, user_id: order.user_id, event_id: order.event_id, status: order.status,
+      amount_cents: order.amount_cents, created_at: order.created_at.utc.iso8601(6), }
   end
 
   def create_params

@@ -4,6 +4,7 @@ class AuthenticatedController < ApplicationController
   before_action :require_authentication
 
   private
+
   def current_user = Current.user
 
   def require_authentication

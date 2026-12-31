@@ -71,6 +71,6 @@ class Event < ApplicationRecord
 
   def shift_capacity
     Event.where(id:).where("capacity - tickets_remaining <= ?", capacity)
-      .update_all([ "tickets_remaining = tickets_remaining + :cap - capacity, capacity = :cap", { cap: capacity } ]) == 1
+      .update_all(["tickets_remaining = tickets_remaining + :cap - capacity, capacity = :cap", { cap: capacity }]) == 1
   end
 end

@@ -59,12 +59,14 @@ class EventsController < AuthenticatedController
       status: :bad_request if params[:cursor].present? && cursor.nil?
 
     result = Event.upcoming_page(cursor:, per: per + 1).to_a
-    page = result.first(per)
-    next_cursor = encode_cursor(:events_cursor, page.last.starts_at, page.last.id) if result.size > per
-    render json: { events: page.map(&:as_public_json), next_cursor: }
+    render json: {
+      events: result.first(per).map(&:as_public_json),
+      next_cursor: next_cursor(:events_cursor, result, by: :starts_at),
+    }
   end
 
   private
+
   def event_params
     params.permit(:name, :description, :venue, :starts_at, :time_zone, :price_cents, :capacity)
   end

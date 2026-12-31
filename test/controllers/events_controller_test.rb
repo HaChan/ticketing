@@ -79,7 +79,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     org = create(:user, :organizer)
     other = create(:user, :organizer)
     params = valid_params.merge(starts_at: "2027-01-15T19:30:00.123456+07:00", time_zone: "Asia/Ho_Chi_Minh",
-      price_cents: 0, capacity: 100)
+      price_cents: 0, capacity: 100,)
 
     assert_difference -> { Event.count }, 1 do
       post_event params.merge(status: "published", tickets_remaining: 5, organizer_id: other.id),
@@ -91,15 +91,15 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal({
       "id" => Event.last.id, "organizer_id" => org.id, "name" => params[:name], "description" => params[:description],
       "venue" => params[:venue], "starts_at" => "2027-01-15T12:30:00.123456Z", "time_zone" => "Asia/Ho_Chi_Minh",
-      "price_cents" => 0, "capacity" => 100, "tickets_remaining" => 100, "status" => "draft"
-    }, response.parsed_body)
+      "price_cents" => 0, "capacity" => 100, "tickets_remaining" => 100, "status" => "draft",
+    }, response.parsed_body,)
   end
 
   test "missing, unknown or expired token gets 401" do
     expired = create(:session, user: create(:user, :organizer)).token
 
     assert_no_difference -> { Event.count } do
-      [ nil, "nope" ].each do |token|
+      [nil, "nope"].each do |token|
         post_event valid_params, token: token
 
         assert_response 401, token.inspect
@@ -129,20 +129,20 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     token = create(:session, user: create(:user, :organizer)).token
 
     [
-      [ :name, "" ],
-      [ :description, :missing ],
-      [ :venue, "" ],
-      [ :starts_at, 1.minute.ago.iso8601 ],
-      [ :starts_at, "not-a-date" ],
-      [ :time_zone, "Hanoi" ],
-      [ :time_zone, "+07:00" ],
-      [ :price_cents, -1 ],
-      [ :price_cents, "12.5" ],
-      [ :price_cents, 2**63 ],
-      [ :capacity, 0 ],
-      [ :capacity, "abc" ],
-      [ :capacity, 2**31 ],
-      [ :capacity, :missing ]
+      [:name, ""],
+      [:description, :missing],
+      [:venue, ""],
+      [:starts_at, 1.minute.ago.iso8601],
+      [:starts_at, "not-a-date"],
+      [:time_zone, "Hanoi"],
+      [:time_zone, "+07:00"],
+      [:price_cents, -1],
+      [:price_cents, "12.5"],
+      [:price_cents, 2**63],
+      [:capacity, 0],
+      [:capacity, "abc"],
+      [:capacity, 2**31],
+      [:capacity, :missing],
     ].each do |field, value|
       params = value == :missing ? valid_params.except(field) : valid_params.merge(field => value)
       row = "#{field}: #{value.inspect}"
@@ -162,15 +162,15 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     event = create(:event, organizer: org, capacity: 10, tickets_remaining: 4)
 
     patch_event event, { name: "Renamed", price_cents: 2500, capacity: 15, starts_at: "2027-02-01T20:00:00+07:00",
-      status: "published", tickets_remaining: 99, organizer_id: other.id },
+      status: "published", tickets_remaining: 99, organizer_id: other.id, },
       token: create(:session, user: org).token
 
     assert_response 200
     assert_equal({
       "id" => event.id, "organizer_id" => org.id, "name" => "Renamed", "description" => "Live show",
       "venue" => "Main hall", "starts_at" => "2027-02-01T13:00:00.000000Z", "time_zone" => "UTC",
-      "price_cents" => 2500, "capacity" => 15, "tickets_remaining" => 9, "status" => "draft"
-    }, response.parsed_body)
+      "price_cents" => 2500, "capacity" => 15, "tickets_remaining" => 9, "status" => "draft",
+    }, response.parsed_body,)
     assert_equal 9, event.reload.tickets_remaining
   end
 
@@ -184,12 +184,12 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_response 422
     assert_equal({ "error" => "invalid_capacity" }, response.parsed_body)
     event.reload
-    assert_equal [ "Concert", 10, 4 ], [ event.name, event.capacity, event.tickets_remaining ]
+    assert_equal ["Concert", 10, 4], [event.name, event.capacity, event.tickets_remaining]
 
     patch_event event, { capacity: 6 }, token: token
 
     assert_response 200
-    assert_equal [ 6, 0 ], response.parsed_body.values_at("capacity", "tickets_remaining")
+    assert_equal [6, 0], response.parsed_body.values_at("capacity", "tickets_remaining")
   end
 
   test "another organizer or a buyer gets 404" do
@@ -200,7 +200,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 200
 
-    [ create(:user, :organizer), create(:user) ].each do |user|
+    [create(:user, :organizer), create(:user)].each do |user|
       patch_event event, { name: "Hijacked" }, token: create(:session, user:).token
 
       assert_response 404, user.role
@@ -214,7 +214,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     expired = create(:session, user: create(:user, :organizer)).token
 
     assert_no_changes -> { @event.reload.name } do
-      [ nil, "nope" ].each do |token|
+      [nil, "nope"].each do |token|
         patch_event @event, { name: "Hijacked" }, token: token
 
         assert_response 401, token.inspect
@@ -235,15 +235,15 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     token = create(:session, user: org).token
 
     [
-      [ :name, "" ],
-      [ :venue, "" ],
-      [ :starts_at, 1.minute.ago.iso8601 ],
-      [ :time_zone, "Hanoi" ],
-      [ :price_cents, -1 ],
-      [ :capacity, 0 ],
-      [ :capacity, "abc" ],
-      [ :capacity, nil ],
-      [ :capacity, 2**31 ]
+      [:name, ""],
+      [:venue, ""],
+      [:starts_at, 1.minute.ago.iso8601],
+      [:time_zone, "Hanoi"],
+      [:price_cents, -1],
+      [:capacity, 0],
+      [:capacity, "abc"],
+      [:capacity, nil],
+      [:capacity, 2**31],
     ].each do |field, value|
       row = "#{field}: #{value.inspect}"
 
@@ -285,7 +285,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   test "sales report with a missing, unknown or expired token gets 401" do
     expired = create(:session, user: @event.organizer).token
 
-    [ nil, "nope" ].each do |token|
+    [nil, "nope"].each do |token|
       get_report token: token
 
       assert_response 401, token.inspect
@@ -304,8 +304,8 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 200
 
-    [ create(:user, :organizer), create(:user) ].each do |user|
-      [ {}, { time_zone: "Mars/Olympus_Mons" } ].each do |params|
+    [create(:user, :organizer), create(:user)].each do |user|
+      [{}, { time_zone: "Mars/Olympus_Mons" }].each do |params|
         row = "#{user.role} #{params}"
 
         get_report token: create(:session, user:).token, **params
@@ -338,9 +338,9 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   test "anyone gets a published event, without organizer_id" do
     org = create(:user, :organizer)
     event = create(:event, organizer: org, status: "published", starts_at: Time.utc(2027, 1, 15, 12, 30, 0.123456r),
-      time_zone: "Asia/Ho_Chi_Minh", price_cents: 2500, capacity: 100, tickets_remaining: 40)
-    tokens = [ nil, "nope", create(:session).token, create(:session, user: create(:user, :organizer)).token,
-      create(:session, user: org).token ]
+      time_zone: "Asia/Ho_Chi_Minh", price_cents: 2500, capacity: 100, tickets_remaining: 40,)
+    tokens = [nil, "nope", create(:session).token, create(:session, user: create(:user, :organizer)).token,
+      create(:session, user: org).token,]
 
     tokens.each do |token|
       get_event event, token: token
@@ -349,8 +349,8 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
       assert_equal({
         "id" => event.id, "name" => "Concert", "description" => "Live show", "venue" => "Main hall",
         "starts_at" => "2027-01-15T12:30:00.123456Z", "time_zone" => "Asia/Ho_Chi_Minh", "price_cents" => 2500,
-        "capacity" => 100, "tickets_remaining" => 40, "status" => "published"
-      }, response.parsed_body, token.inspect)
+        "capacity" => 100, "tickets_remaining" => 40, "status" => "published",
+      }, response.parsed_body, token.inspect,)
     end
   end
 
@@ -381,10 +381,10 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     get_event draft, token: create(:session, user: org).token
 
     assert_response 200
-    assert_equal [ draft.id, "draft" ], response.parsed_body.values_at("id", "status")
+    assert_equal [draft.id, "draft"], response.parsed_body.values_at("id", "status")
     refute response.parsed_body.key?("organizer_id")
 
-    [ nil, "nope", create(:session).token, create(:session, user: create(:user, :organizer)).token ].each do |token|
+    [nil, "nope", create(:session).token, create(:session, user: create(:user, :organizer)).token].each do |token|
       get_event draft, token: token
 
       assert_response 404, token.inspect
@@ -465,14 +465,14 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_response 200
     assert_equal "cancelled", response.parsed_body["status"]
     assert_equal "cancelled", event.reload.status
-    assert_enqueued_with(job: CancelEventOrdersJob, args: [ { event_id: event.id } ])
+    assert_enqueued_with(job: CancelEventOrdersJob, args: [{ event_id: event.id }])
     assert_equal "paid", order.reload.status
   end
 
   test "another organizer or a buyer gets 404 on publish and cancel" do
     org = create(:user, :organizer)
     event = create(:event, organizer: org)
-    others = [ create(:user, :organizer), create(:user) ]
+    others = [create(:user, :organizer), create(:user)]
     token = create(:session, user: org).token
 
     others.each do |user|
@@ -504,7 +504,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
 
     assert_no_changes -> { event.reload.status } do
       %i[publish cancel].each do |action|
-        [ nil, "nope" ].each do |token|
+        [nil, "nope"].each do |token|
           post_status event, action, token: token
 
           assert_response 401, "#{action} #{token.inspect}"
@@ -557,14 +557,14 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     get_events
 
     assert_response 200
-    assert_equal [ sooner, later, tie_a, tie_b ].map(&:id), event_ids
+    assert_equal [sooner, later, tie_a, tie_b].map(&:id), event_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
   test "index: event fields, without organizer_id" do
     event = create(:event, status: "published", name: "Gig", description: "Jazz", venue: "Club",
       starts_at: Time.utc(2027, 1, 15, 12, 30, 0.123456r), time_zone: "Asia/Ho_Chi_Minh", price_cents: 2500,
-      capacity: 50, tickets_remaining: 40)
+      capacity: 50, tickets_remaining: 40,)
 
     get_events
 
@@ -572,13 +572,13 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal({
       "id" => event.id, "name" => "Gig", "description" => "Jazz", "venue" => "Club",
       "starts_at" => "2027-01-15T12:30:00.123456Z", "time_zone" => "Asia/Ho_Chi_Minh", "price_cents" => 2500,
-      "capacity" => 50, "tickets_remaining" => 40, "status" => "published"
-    }, response.parsed_body["events"].sole)
+      "capacity" => 50, "tickets_remaining" => 40, "status" => "published",
+    }, response.parsed_body["events"].sole,)
   end
 
   test "index: cursor walks every event once, across ties and microseconds" do
     t = Time.utc(2027, 1, 10)
-    events = [ t, t + 0.000001r, t + 1.day, t + 1.day, t + 2.days ].map do |starts_at|
+    events = [t, t + 0.000001r, t + 1.day, t + 1.day, t + 2.days].map do |starts_at|
       create(:event, status: "published", starts_at:)
     end
 
@@ -601,10 +601,10 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   test "index: per defaults to 10 and is capped at 100" do
     org = create(:user, :organizer)
     now = Time.current
-    Event.insert_all(101.times.map { |i|
+    Event.insert_all(101.times.map do |i|
       { organizer_id: org.id, name: "E#{i}", description: "d", venue: "v", starts_at: now + (i + 1).hours,
-        time_zone: "UTC", price_cents: 0, capacity: 1, tickets_remaining: 1, status: "published" }
-    })
+        time_zone: "UTC", price_cents: 0, capacity: 1, tickets_remaining: 1, status: "published", }
+    end)
 
     get_events
 
@@ -617,7 +617,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index: bad per gets 400 invalid_per_page" do
-    [ "abc", "0", "-1", "2.5" ].each do |value|
+    ["abc", "0", "-1", "2.5"].each do |value|
       get_events per: value
 
       assert_response 400, value
@@ -634,7 +634,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
 
     [
       response.parsed_body["next_cursor"] + "x",
-      Rails.application.message_verifier(:orders_cursor).generate([ "1", Time.current.utc.iso8601(6), 1 ])
+      Rails.application.message_verifier(:orders_cursor).generate(["1", Time.current.utc.iso8601(6), 1]),
     ].each do |cursor|
       get_events per: 1, cursor: cursor
 
@@ -656,12 +656,12 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     first = create(:event, status: "published", starts_at: 1.day.from_now)
     second = create(:event, status: "published", starts_at: 2.days.from_now)
     cursor = Rails.application.message_verifier(:events_cursor)
-      .generate([ first.reload.starts_at.utc.iso8601(6), first.id ])
+      .generate([first.reload.starts_at.utc.iso8601(6), first.id])
 
     get_events(per: 1, cursor:)
 
     assert_response 200
-    assert_equal [ second.id ], event_ids
+    assert_equal [second.id], event_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
@@ -676,7 +676,7 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
 
   def valid_params
     { name: "Gig", description: "Live show", venue: "Main hall", starts_at: 1.month.from_now.iso8601,
-      time_zone: "UTC", price_cents: 1000, capacity: 10 }
+      time_zone: "UTC", price_cents: 1000, capacity: 10, }
   end
 
   def post_event(params, token: nil)

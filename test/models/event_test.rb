@@ -9,7 +9,7 @@ class EventTest < ActiveSupport::TestCase
       "capacity = 0" => ActiveRecord::CheckViolation,
       "status = 'archived'" => ActiveRecord::CheckViolation,
       "tickets_remaining = capacity + 1" => ActiveRecord::CheckViolation,
-      "organizer_id = NULL" => ActiveRecord::NotNullViolation
+      "organizer_id = NULL" => ActiveRecord::NotNullViolation,
     }.each do |set, error|
       assert_raises(error, set) do
         Event.transaction(requires_new: true) do

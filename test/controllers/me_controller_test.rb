@@ -29,7 +29,7 @@ class MeControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 204
 
-    [ nil, "nope", revoked ].each do |token|
+    [nil, "nope", revoked].each do |token|
       get_me token
 
       assert_response 401, token.inspect

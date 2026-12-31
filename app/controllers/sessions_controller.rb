@@ -18,6 +18,7 @@ class SessionsController < AuthenticatedController
   end
 
   private
+
   def session_params
     params.permit(:email, :password)
   end

@@ -27,8 +27,8 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 201
     assert_equal({ "id" => Order.last.id, "event_id" => @event.id, "user_id" => @user.id, "status" => "pending",
-      "quantity" => 2, "amount_cents" => 2000, "expires_at" => 15.minutes.from_now.utc.iso8601(6) },
-      response.parsed_body)
+      "quantity" => 2, "amount_cents" => 2000, "expires_at" => 15.minutes.from_now.utc.iso8601(6), },
+      response.parsed_body,)
     assert_equal Order.last, OrderKey.last.order
   end
 
@@ -40,17 +40,17 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 201
     assert_equal @user.id, Order.last.user_id
-    first = [ response.status, response.parsed_body ]
+    first = [response.status, response.parsed_body]
 
     post_order key:, event_id: @event.id
 
-    assert_equal first, [ response.status, response.parsed_body ]
+    assert_equal first, [response.status, response.parsed_body]
     assert_equal 1, Order.count
   end
 
   test "no or unknown token gets 401" do
-    [ nil, "nope" ].each do |token|
-      assert_no_changes -> { [ Order.count, @event.reload.tickets_remaining ] }, token.inspect do
+    [nil, "nope"].each do |token|
+      assert_no_changes -> { [Order.count, @event.reload.tickets_remaining] }, token.inspect do
         post_order key: new_key, event_id: @event.id, token:
       end
 
@@ -62,7 +62,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   test "new key, event sold out" do
     @event.update!(tickets_remaining: 0)
 
-    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
       post_order key: new_key, event_id: @event.id
     end
 
@@ -73,7 +73,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   test "new key, fewer tickets left than quantity" do
     @event.update!(tickets_remaining: 2)
 
-    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
       post_order key: new_key, event_id: @event.id, quantity: 3
     end
 
@@ -84,7 +84,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   test "new key, draft event" do
     draft = create(:event)
 
-    assert_no_difference [ -> { Order.count }, -> { draft.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { draft.reload.tickets_remaining }] do
       post_order key: new_key, event_id: draft.id
     end
 
@@ -95,7 +95,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   test "new key, event already started" do
     @event.update_columns(starts_at: 1.minute.ago)
 
-    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
       post_order key: new_key, event_id: @event.id
     end
 
@@ -104,8 +104,8 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "invalid quantity" do
-    [ 0, 11, nil, 2.5, "2" ].each do |quantity|
-      assert_no_changes -> { [ Order.count, @event.reload.tickets_remaining ] }, quantity.inspect do
+    [0, 11, nil, 2.5, "2"].each do |quantity|
+      assert_no_changes -> { [Order.count, @event.reload.tickets_remaining] }, quantity.inspect do
         post_order key: new_key, event_id: @event.id, quantity:
       end
 
@@ -123,7 +123,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "missing Idempotency-Key header" do
-    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
       post_order key: nil, event_id: @event.id
     end
 
@@ -134,13 +134,13 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     key = new_key
     post_order key:, event_id: @event.id
     assert_response 201
-    first = [ response.status, response.parsed_body ]
+    first = [response.status, response.parsed_body]
 
-    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
       post_order key:, event_id: @event.id
     end
 
-    assert_equal first, [ response.status, response.parsed_body ]
+    assert_equal first, [response.status, response.parsed_body]
   end
 
   test "same key, different body" do
@@ -149,7 +149,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     post_order key:, event_id: @event.id
     assert_response 201
 
-    assert_no_difference [ -> { Order.count }, -> { other_event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { other_event.reload.tickets_remaining }] do
       post_order key:, event_id: other_event.id
     end
 
@@ -182,7 +182,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     second = response.parsed_body
 
     refute_equal first["id"], second["id"]
-    assert_equal [ @user.id, organizer.id ], [ first["user_id"], second["user_id"] ]
+    assert_equal [@user.id, organizer.id], [first["user_id"], second["user_id"]]
     assert_equal 2, Order.count
     assert_equal 8, @event.reload.tickets_remaining
   end
@@ -202,7 +202,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
         b = Thread.new { post_order(key:, event_id: @event.id, session: second) }
         sleep 0.2
         resume.set
-        [ a.value, b.value ]
+        [a.value, b.value]
       end
     end
 
@@ -246,7 +246,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     get_orders per: 2
 
     assert_response 200
-    assert_equal [ newest.id, middle.id ], order_ids
+    assert_equal [newest.id, middle.id], order_ids
     assert response.parsed_body["next_cursor"], "Expected a cursor to the next page"
     refute_includes order_ids, oldest.id
   end
@@ -258,7 +258,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     get_orders per: 2, cursor: response.parsed_body["next_cursor"]
 
     assert_response 200
-    assert_equal [ oldest.id ], order_ids
+    assert_equal [oldest.id], order_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
@@ -320,22 +320,22 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     older = create(:order, event: @event, created_at: start)
 
     get_orders per: 1
-    assert_equal [ newer.id ], order_ids
+    assert_equal [newer.id], order_ids
 
     get_orders per: 1, cursor: response.parsed_body["next_cursor"]
-    assert_equal [ older.id ], order_ids
+    assert_equal [older.id], order_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
   test "index: order fields" do
     order = create(:order, event: @event, status: "paid", amount_cents: 500,
-      created_at: Time.utc(2026, 12, 1, 10, 0, 0.123456r))
+      created_at: Time.utc(2026, 12, 1, 10, 0, 0.123456r),)
 
     get_orders
 
     assert_equal({ "id" => order.id, "user_id" => 1, "event_id" => @event.id, "status" => "paid",
-      "amount_cents" => 500, "created_at" => "2026-12-01T10:00:00.123456Z" },
-      response.parsed_body["orders"].first)
+      "amount_cents" => 500, "created_at" => "2026-12-01T10:00:00.123456Z", },
+      response.parsed_body["orders"].first,)
   end
 
   test "index: tampered cursor" do
@@ -371,7 +371,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   test "new key, cancelled event" do
     @event.update_columns(status: "cancelled")
 
-    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+    assert_no_difference [-> { Order.count }, -> { @event.reload.tickets_remaining }] do
       post_order key: new_key, event_id: @event.id
     end
 
@@ -382,12 +382,12 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   test "index: a cursor in the pre-refactor format still pages" do
     oldest, middle, _newest = create_user_orders(3)
     cursor = Rails.application.message_verifier(:orders_cursor)
-      .generate([ "1", middle.reload.created_at.utc.iso8601(6), middle.id ])
+      .generate(["1", middle.reload.created_at.utc.iso8601(6), middle.id])
 
     get_orders(per: 2, cursor:)
 
     assert_response 200
-    assert_equal [ oldest.id ], order_ids
+    assert_equal [oldest.id], order_ids
     assert_nil response.parsed_body["next_cursor"]
   end
 
@@ -402,7 +402,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index: non-string cursor gets invalid_cursor" do
-    get_orders cursor: [ "x" ]
+    get_orders cursor: ["x"]
 
     assert_response 400
     assert_equal({ "error" => "invalid_cursor" }, response.parsed_body)
@@ -432,6 +432,6 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   def post_order(key:, event_id:, quantity: 1, token: @token, session: self, **extra)
     headers = { "Idempotency-Key" => key, "Authorization" => token && "Bearer #{token}" }.compact
     session.post "/orders", params: { event_id:, quantity:, **extra }.compact, headers:, as: :json
-    [ session.response.status, session.response.body.presence && session.response.parsed_body ]
+    [session.response.status, session.response.body.presence && session.response.parsed_body]
   end
 end

@@ -652,6 +652,26 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, event_ids.size
   end
 
+  test "index: a cursor in the pre-refactor format still pages" do
+    first = create(:event, status: "published", starts_at: 1.day.from_now)
+    second = create(:event, status: "published", starts_at: 2.days.from_now)
+    cursor = Rails.application.message_verifier(:events_cursor)
+      .generate([ first.reload.starts_at.utc.iso8601(6), first.id ])
+
+    get_events(per: 1, cursor:)
+
+    assert_response 200
+    assert_equal [ second.id ], event_ids
+    assert_nil response.parsed_body["next_cursor"]
+  end
+
+  test "index: bad per wins over bad cursor" do
+    get_events per: "0", cursor: "nope"
+
+    assert_response 400
+    assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
+  end
+
   private
 
   def valid_params

@@ -210,6 +210,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     get_orders per: 2, cursor: response.parsed_body["next_cursor"] + "x"
 
     assert_response 400
+    assert_equal({ "error" => "invalid_cursor" }, response.parsed_body)
   end
 
   test "index: cursor from another user" do
@@ -219,14 +220,17 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     get_orders per: 2, cursor: response.parsed_body["next_cursor"]
 
     assert_response 400
+    assert_equal({ "error" => "invalid_cursor" }, response.parsed_body)
   end
 
   test "index: invalid per" do
     get_orders per: 0
     assert_response 400
+    assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
 
     get_orders per: "abc"
     assert_response 400
+    assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
   end
 
   test "new key, cancelled event" do
@@ -238,6 +242,42 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 422
     assert_equal({ "error" => "event_cancelled" }, response.parsed_body)
+  end
+
+  test "index: a cursor in the pre-refactor format still pages" do
+    oldest, middle, _newest = create_user_orders(3)
+    cursor = Rails.application.message_verifier(:orders_cursor)
+      .generate([ "1", middle.reload.created_at.utc.iso8601(6), middle.id ])
+
+    get_orders(per: 2, cursor:)
+
+    assert_response 200
+    assert_equal [ oldest.id ], order_ids
+    assert_nil response.parsed_body["next_cursor"]
+  end
+
+  test "index: blank per and cursor mean the first page" do
+    create_user_orders(11)
+
+    get_orders per: "", cursor: ""
+
+    assert_response 200
+    assert_equal 10, order_ids.size
+    assert response.parsed_body["next_cursor"], "Expected a cursor to the next page"
+  end
+
+  test "index: non-string cursor gets invalid_cursor" do
+    get_orders cursor: [ "x" ]
+
+    assert_response 400
+    assert_equal({ "error" => "invalid_cursor" }, response.parsed_body)
+  end
+
+  test "index: bad per wins over bad cursor" do
+    get_orders per: "0", cursor: "nope"
+
+    assert_response 400
+    assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
   end
 
   private

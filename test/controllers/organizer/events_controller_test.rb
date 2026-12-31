@@ -80,7 +80,8 @@ module Organizer
         [ { per: "-1" }, "invalid_per_page" ],
         [ { per: "abc" }, "invalid_per_page" ],
         [ { cursor: "nope" }, "invalid_cursor" ],
-        [ { cursor: other_cursor }, "invalid_cursor" ]
+        [ { cursor: other_cursor }, "invalid_cursor" ],
+        [ { per: "0", cursor: "nope" }, "invalid_per_page" ]
       ].each do |params, error|
         list token:, **params
 
@@ -114,6 +115,11 @@ module Organizer
 
       assert_response 403
       assert_equal({ "error" => "forbidden" }, response.parsed_body)
+
+      list token:, per: "0", cursor: "nope"
+
+      assert_response 403
+      assert_equal({ "error" => "forbidden" }, response.parsed_body)
     end
 
     test "lists in a fixed number of queries" do
@@ -129,6 +135,40 @@ module Organizer
 
       assert_response 200
       assert_equal 3, response.parsed_body["events"].size
+    end
+
+    test "a cursor in the pre-refactor format still pages" do
+      org = create(:user, :organizer)
+      token = create(:session, user: org).token
+      older = create(:event, organizer: org, created_at: 2.days.ago)
+      newer = create(:event, organizer: org, created_at: 1.day.ago)
+      cursor = Rails.application.message_verifier(:organizer_events_cursor)
+        .generate([ org.id, newer.reload.created_at.utc.iso8601(6), newer.id ])
+
+      list(token:, per: 1, cursor:)
+
+      assert_response 200
+      assert_equal [ older.id ], response.parsed_body["events"].map { _1["id"] }
+      assert_nil response.parsed_body["next_cursor"]
+    end
+
+    test "per defaults to 10 and is capped at 100" do
+      org = create(:user, :organizer)
+      token = create(:session, user: org).token
+      now = Time.current
+      Event.insert_all(101.times.map { |i|
+        { organizer_id: org.id, name: "E#{i}", description: "d", venue: "v", starts_at: now + (i + 1).hours,
+          time_zone: "UTC", price_cents: 0, capacity: 1, tickets_remaining: 1, status: "published" }
+      })
+
+      list token: token
+
+      assert_response 200
+      assert_equal 10, response.parsed_body["events"].size
+
+      list token:, per: 1000
+
+      assert_equal 100, response.parsed_body["events"].size
     end
 
     private

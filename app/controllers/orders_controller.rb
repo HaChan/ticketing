@@ -1,13 +1,15 @@
 class OrdersController < ApplicationController
+  include CursorPagination
+
   def index
-    cursor = decode_cursor(params[:cursor])
+    cursor = decode_cursor(:orders_cursor, params[:cursor], owner: user_id)
     return render json: { error: "invalid_per_page" }, status: :bad_request unless per
     return render json: { error: "invalid_cursor" },
       status: :bad_request if params[:cursor].present? && cursor.nil?
 
     result = Order.page_after(user_id, cursor:, per: per + 1).to_a
     page = result.first(per)
-    next_cursor = encode_cursor(page.last) if result.size > per
+    next_cursor = encode_cursor(:orders_cursor, page.last.created_at, page.last.id, owner: user_id) if result.size > per
 
     render json: {
       orders: page.map do |order|
@@ -72,34 +74,5 @@ class OrdersController < ApplicationController
 
   def user_id
     params[:user_id]
-  end
-
-  # ponytail: cursor pagination is copied in EventsController, Organizer::EventsController and here;
-  # move it to one shared module (per, signed cursor encode/decode) before a fourth list copies it
-  def per
-    @per ||= if params[:per].present?
-      per = Integer(params[:per], exception: false)
-      return if per.nil? || per < 1
-      per <= 100 ? per : 100
-    else
-      10
-    end
-  end
-
-  def cursor_verifier
-    Rails.application.message_verifier(:orders_cursor)
-  end
-
-  def encode_cursor(order)
-    cursor_verifier.generate([user_id, order.created_at.utc.iso8601(6), order.id])
-  end
-
-  def decode_cursor(token)
-    return unless token.is_a?(String)
-
-    cursor_user_id, created_at, id = cursor_verifier.verified(token)
-    return unless cursor_user_id == user_id
-
-    [Time.iso8601(created_at), id]
   end
 end

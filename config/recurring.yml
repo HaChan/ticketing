@@ -16,3 +16,6 @@ production:
   refund_orphaned_payments:
     class: RefundOrphanedPaymentsJob
     schedule: every 5 minutes
+  expire_orders:
+    class: ExpireOrdersJob
+    schedule: every minute

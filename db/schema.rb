@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2027_01_01_000000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -64,6 +64,7 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_000000) do
     t.datetime "cancelled_at"
     t.index ["event_id", "created_at"], name: "index_orders_on_event_id_and_created_at"
     t.index ["event_id", "created_at"], name: "orders_paid_event_created_cov", where: "((status)::text = 'paid'::text)", include: ["amount_cents"]
+    t.index ["expires_at"], name: "orders_pending_expires_at", where: "((status)::text = 'pending'::text)"
     t.index ["user_id", "created_at", "id"], name: "orders_user_created_id_desc", order: { created_at: :desc, id: :desc }
     t.check_constraint "amount_cents >= 0", name: "orders_amount_cents_non_negative"
     t.check_constraint "quantity >= 1 AND quantity <= 10", name: "orders_quantity_range"

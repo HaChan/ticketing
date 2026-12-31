@@ -60,7 +60,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_000006) do
     t.index ["event_id", "created_at"], name: "orders_paid_event_created_cov", where: "((status)::text = 'paid'::text)", include: ["amount_cents"]
     t.index ["user_id", "created_at", "id"], name: "orders_user_created_id_desc", order: { created_at: :desc, id: :desc }
     t.check_constraint "amount_cents >= 0", name: "orders_amount_cents_non_negative"
-    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'paid'::character varying::text, 'refunded'::character varying::text])", name: "orders_status_check"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'paid'::character varying, 'refunded'::character varying, 'cancelled'::character varying]::text[])", name: "orders_status_check"
   end
 
   create_table "sessions", force: :cascade do |t|

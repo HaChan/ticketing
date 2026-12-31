@@ -76,7 +76,7 @@ There is one row per user request, shared by both features. Columns:
 
 ## Feature 1: Sales report summary
 
-- **Endpoint:** `POST /events/:event_id/sales_report/summary?time_zone=&since=`, for the event's organizer only. It returns 404 or 400 under the same rules as `sales_report`.
+- **Endpoint:** `POST /events/:id/sales_report/summary?time_zone=&since=`, for the event's organizer only. It returns 404 or 400 under the same rules as `sales_report`.
 - **Input:** the `daily_revenue` hash, plus facts computed in Ruby:
   - the total;
   - the best day;

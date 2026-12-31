@@ -229,6 +229,17 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_response 400
   end
 
+  test "new key, cancelled event" do
+    @event.update_columns(status: "cancelled")
+
+    assert_no_difference [ -> { Order.count }, -> { @event.reload.tickets_remaining } ] do
+      post_order key: new_key, event_id: @event.id
+    end
+
+    assert_response 422
+    assert_equal({ "error" => "event_cancelled" }, response.parsed_body)
+  end
+
   private
 
   def new_key = SecureRandom.uuid

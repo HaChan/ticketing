@@ -3,11 +3,16 @@ Rails.application.routes.draw do
 
   # root "posts#index"
   resources :orders, only: %i[create]
-  resources :events, only: %i[create show update]
+  resources :events, only: %i[create show update] do
+    member do
+      post :publish
+      post :cancel
+      get :sales_report
+    end
+  end
   post "signup", to: "signups#create"
   resource :session, only: %i[create destroy]
   get "me", to: "me#show"
-  get "events/:event_id/sales_report", to: "events#sales_report"
   get "users/:user_id/orders", to: "orders#index"
   namespace :organizer do
     resources :events, only: :index

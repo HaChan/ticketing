@@ -43,6 +43,16 @@ class Event < ApplicationRecord
     true
   end
 
+  def publish!
+    Event.where(id:, status: :draft).update_all(status: :published, updated_at: Time.current)
+    reload.published?
+  end
+
+  def cancel!
+    Event.where(id:, status: :published).update_all(status: :cancelled, updated_at: Time.current)
+    reload.cancelled?
+  end
+
   def as_json(options = nil)
     super({ only: %i[id organizer_id name description venue time_zone price_cents capacity tickets_remaining status] }
       .merge(options || {})).merge("starts_at" => starts_at.utc.iso8601(6))

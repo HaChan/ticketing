@@ -29,7 +29,7 @@ Two read endpoints over 1M seeded orders, each backed by an index chosen by meas
 
 | Endpoint | What it returns | Index |
 |---|---|---|
-| `GET /events/:event_id/sales_report?time_zone=` | Paid revenue per day for the last 30 days, every day present (0 when no sales), bucketed by local day in `time_zone` (IANA or Rails name, default the event's `time_zone`). Only the event's organizer (Bearer token): 401 without a valid token, 404 for an unknown event or one that isn't yours, 400 unknown zone. | `orders_paid_event_created_cov`: `(event_id, created_at) INCLUDE (amount_cents) WHERE status = 'paid'`, an Index Only Scan |
+| `GET /events/:id/sales_report?time_zone=` | Paid revenue per day for the last 30 days, every day present (0 when no sales), bucketed by local day in `time_zone` (IANA or Rails name, default the event's `time_zone`). Only the event's organizer (Bearer token): 401 without a valid token, 404 for an unknown event or one that isn't yours, 400 unknown zone. | `orders_paid_event_created_cov`: `(event_id, created_at) INCLUDE (amount_cents) WHERE status = 'paid'`, an Index Only Scan |
 | `GET /users/:user_id/orders?cursor=&per=` | The user's orders, newest first, `per` 1–100 (default 10), and a signed `next_cursor` (`null` on the last page). 400 for a bad cursor or `per`. | `orders_user_created_id_desc`: `(user_id, created_at DESC, id DESC)`, the cursor goes into the Index Cond |
 
 ### Run it

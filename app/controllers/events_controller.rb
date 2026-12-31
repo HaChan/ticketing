@@ -27,8 +27,23 @@ class EventsController < AuthenticatedController
     render json: Event.visible_to(current_user).find(params[:id]).as_public_json
   end
 
+  def publish
+    event = current_user.events.find(params[:id])
+    return render json: { error: "invalid_status" }, status: :conflict unless event.publish!
+
+    render json: event
+  end
+
+  def cancel
+    event = current_user.events.find(params[:id])
+    return render json: { error: "invalid_status" }, status: :conflict unless event.cancel!
+
+    CancelEventOrdersJob.perform_later(event_id: event.id)
+    render json: event
+  end
+
   def sales_report
-    event = current_user.events.find(params[:event_id])
+    event = current_user.events.find(params[:id])
     time_zone = ActiveSupport::TimeZone[params[:time_zone].presence || event.time_zone]
     return head :bad_request unless time_zone
 

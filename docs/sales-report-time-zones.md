@@ -1,6 +1,6 @@
 # Sales report: time zones
 
-`GET /events/:event_id/sales_report?time_zone=Asia/Ho_Chi_Minh` calls `Order.daily_revenue(event_id, time_zone:)`: paid revenue per local day for the last 30 days. Without `time_zone` it uses the event's own `time_zone`.
+`GET /events/:id/sales_report?time_zone=Asia/Ho_Chi_Minh` calls `Order.daily_revenue(event_id, time_zone:)`: paid revenue per local day for the last 30 days. Without `time_zone` it uses the event's own `time_zone`.
 
 ## Turning `created_at` into a local day
 

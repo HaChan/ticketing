@@ -22,7 +22,7 @@ The AI features are specified in [ai-features.md](ai-features.md). Section 7 lis
   - a replayed key gets the stored response; the same key with a different body gets 422;
   - `PurchaseTicket` does a race-safe conditional decrement of `tickets_remaining`, and returns 409 `sold_out` when there are none left.
 - **`GET /users/:user_id/orders`:** cursor pagination, with a signed cursor and microsecond precision.
-- **`GET /events/:event_id/sales_report`:** paid revenue per day, zero-filled, in a requested time zone.
+- **`GET /events/:id/sales_report`:** paid revenue per day, zero-filled, in a requested time zone.
 - **Index lab:** `docs/index-lab.md`, `lab:seed` (development only, truncates the tables), and the demo scripts in `script/`.
 
 Gaps this document closes:
@@ -183,7 +183,7 @@ Data requirements:
 ## 7. Changes to ai-features.md once auth exists
 
 - The user comes from the session, never the URL:
-  - `POST /events/:event_id/sales_report/summary` needs the event's organizer;
+  - `POST /events/:id/sales_report/summary` needs the event's organizer;
   - `POST /assistant` (instead of `/users/:user_id/assistant`) uses the current buyer.
 - `rate_limit` is keyed by `Current.user.id`, not by IP.
 - `GET /ai_requests/:id` returns 404 unless the request belongs to the current user.

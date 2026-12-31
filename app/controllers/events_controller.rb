@@ -43,7 +43,7 @@ class EventsController < AuthenticatedController
   end
 
   def sales_report
-    event = current_user.events.find(params[:event_id])
+    event = current_user.events.find(params[:id])
     time_zone = ActiveSupport::TimeZone[params[:time_zone].presence || event.time_zone]
     return head :bad_request unless time_zone
 

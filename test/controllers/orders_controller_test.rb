@@ -29,6 +29,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "id" => Order.last.id, "event_id" => @event.id, "user_id" => @user.id, "status" => "pending",
       "quantity" => 2, "amount_cents" => 2000, "expires_at" => 15.minutes.from_now.utc.iso8601(6) },
       response.parsed_body)
+    assert_equal Order.last, OrderKey.last.order
   end
 
   test "user_id in the body is ignored" do

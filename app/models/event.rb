@@ -58,7 +58,6 @@ class Event < ApplicationRecord
   def cancel!
     transaction do
       changed = Event.where(id:, status: :published).update_all(status: :cancelled, updated_at: Time.current) == 1
-      # Decide refunds at cancel time: the job may run after the event starts.
       orders.start_refunds if changed && starts_at.future?
     end
     reload.cancelled?

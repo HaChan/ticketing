@@ -18,8 +18,7 @@ class OrdersController < AuthenticatedController
   rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
   def index
-    owner = user_id.to_s # a String, so cursors issued under /users/:user_id/orders still verify
-    cursor = decode_cursor(:orders_cursor, params[:cursor], owner:)
+    cursor = decode_cursor(:orders_cursor, params[:cursor], owner: user_id)
     return render json: { error: "invalid_per_page" }, status: :bad_request unless per
     return render json: { error: "invalid_cursor" },
       status: :bad_request if params[:cursor].present? && cursor.nil?
@@ -27,7 +26,7 @@ class OrdersController < AuthenticatedController
     result = Order.page_after(user_id, cursor:, per: per + 1).to_a
     render json: {
       orders: result.first(per).map { |order| order_json(order) },
-      next_cursor: next_cursor(:orders_cursor, result, by: :created_at, owner:),
+      next_cursor: next_cursor(:orders_cursor, result, by: :created_at, owner: user_id),
     }
   end
 

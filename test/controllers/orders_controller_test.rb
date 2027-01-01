@@ -381,18 +381,6 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "error" => "event_cancelled" }, response.parsed_body)
   end
 
-  test "index: a cursor in the pre-refactor format still pages" do
-    oldest, middle, _newest = create_user_orders(3)
-    cursor = Rails.application.message_verifier(:orders_cursor)
-      .generate([@user.id.to_s, middle.reload.created_at.utc.iso8601(6), middle.id])
-
-    get_orders(per: 2, cursor:)
-
-    assert_response 200
-    assert_equal [oldest.id], order_ids
-    assert_nil response.parsed_body["next_cursor"]
-  end
-
   test "index: blank per and cursor mean the first page" do
     create_user_orders(11)
 

@@ -31,7 +31,7 @@ class OrdersController < AuthenticatedController
   end
 
   def show
-    order = Order.find_by!(id: params[:id], user_id:)
+    order = current_user.orders.find(params[:id])
     render json: order_detail_json(order)
   end
 
@@ -48,7 +48,7 @@ class OrdersController < AuthenticatedController
 
   def pay
     order = PayOrder.(
-      order: Order.find_by!(id: params[:id], user_id: current_user.id),
+      order: current_user.orders.find(params[:id]),
       payment_token: params[:payment_token],
     )
     render json: {
@@ -60,7 +60,7 @@ class OrdersController < AuthenticatedController
   end
 
   def cancel
-    order = Order.find_by!(id: params[:id], user_id: current_user.id)
+    order = current_user.orders.find(params[:id])
     return render json: { error: "order_not_cancellable" }, status: :conflict unless order.cancel!
 
     order.reload # cancel! writes with update_all, which leaves this copy stale
@@ -70,12 +70,12 @@ class OrdersController < AuthenticatedController
   private
 
   def find_key(req_key)
-    OrderKey.find_by(key: req_key, user_id: current_user.id)
+    OrderKey.find_by(key: req_key, user_id:)
   end
 
   def purchase_and_save_response(req_key)
     OrderKey.transaction do
-      key = OrderKey.create!(key: req_key, user_id: current_user.id, order_params: create_params.to_h)
+      key = OrderKey.create!(key: req_key, user_id:, order_params: create_params.to_h)
       order, status, body = purchase_response
       key.update!(order:, response_status: status, response_body: body)
       key
@@ -86,7 +86,7 @@ class OrdersController < AuthenticatedController
 
   def purchase_response
     order = PurchaseTicket.(event_id: create_params[:event_id], quantity: create_params[:quantity],
-      user_id: current_user.id,)
+      user_id:,)
     [order, 201, order.as_json(only: %i[id event_id user_id status quantity amount_cents])
       .merge("expires_at" => order.expires_at.utc.iso8601(6)),]
   rescue *PURCHASE_ERRORS.keys => e

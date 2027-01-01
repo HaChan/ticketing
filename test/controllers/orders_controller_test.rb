@@ -239,7 +239,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_response 201
   end
 
-  # GET /users/:user_id/orders?cursor=&per=
+  # GET /orders?cursor=&per=
 
   test "index: first page, newest first" do
     oldest, middle, newest = create_user_orders(3)
@@ -282,7 +282,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   test "index: per is capped at 100" do
     now = Time.current
-    Order.insert_all(101.times.map { |i| { event_id: @event.id, user_id: 1, created_at: now - i.seconds, updated_at: now } })
+    Order.insert_all(101.times.map { |i| { event_id: @event.id, user_id: @user.id, created_at: now - i.seconds, updated_at: now } })
 
     get_orders per: 1000
 
@@ -291,7 +291,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   test "index: only the user's own orders" do
     mine = create_user_orders(2)
-    create_user_orders(2, user_id: 2)
+    create_user_orders(2, user_id: create(:user).id)
 
     get_orders
 
@@ -299,14 +299,14 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index: orders with the same created_at split across pages" do
-    3.times { create_user_orders(1, user_id: 2) }
-    expected_ids = Order.where(user_id: 2).order(created_at: :desc, id: :desc).pluck(:id)
+    3.times { create_user_orders(1) }
+    expected_ids = Order.where(user_id: @user.id).order(created_at: :desc, id: :desc).pluck(:id)
     collect_ids = []
     params = { per: 2 }
     next_cursor = nil
     loop do
       params[:cursor] = next_cursor if next_cursor
-      get_orders(user_id: 2, **params)
+      get_orders(**params)
       collect_ids += order_ids
       next_cursor = response.parsed_body["next_cursor"]
       break if next_cursor.nil?
@@ -317,8 +317,8 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
   test "index: orders a microsecond apart split across pages" do
     start = Time.utc(2026, 12, 1)
-    newer = create(:order, event: @event, created_at: start + 0.000001r)
-    older = create(:order, event: @event, created_at: start)
+    newer = create(:order, event: @event, user_id: @user.id, created_at: start + 0.000001r)
+    older = create(:order, event: @event, user_id: @user.id, created_at: start)
 
     get_orders per: 1
     assert_equal [newer.id], order_ids
@@ -329,12 +329,12 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index: order fields" do
-    order = create(:order, event: @event, status: "paid", amount_cents: 500,
+    order = create(:order, event: @event, user_id: @user.id, status: "paid", amount_cents: 500,
       created_at: Time.utc(2026, 12, 1, 10, 0, 0.123456r),)
 
     get_orders
 
-    assert_equal({ "id" => order.id, "user_id" => 1, "event_id" => @event.id, "status" => "paid",
+    assert_equal({ "id" => order.id, "user_id" => @user.id, "event_id" => @event.id, "status" => "paid",
       "amount_cents" => 500, "created_at" => "2026-12-01T10:00:00.123456Z", },
       response.parsed_body["orders"].first,)
   end
@@ -350,8 +350,9 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index: cursor from another user" do
-    create_user_orders(3, user_id: 2)
-    get_orders user_id: 2, per: 2
+    other = create(:user)
+    create_user_orders(3, user_id: other.id)
+    get_orders token: create(:session, user: other).token, per: 2
 
     get_orders per: 2, cursor: response.parsed_body["next_cursor"]
 
@@ -380,18 +381,6 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "error" => "event_cancelled" }, response.parsed_body)
   end
 
-  test "index: a cursor in the pre-refactor format still pages" do
-    oldest, middle, _newest = create_user_orders(3)
-    cursor = Rails.application.message_verifier(:orders_cursor)
-      .generate(["1", middle.reload.created_at.utc.iso8601(6), middle.id])
-
-    get_orders(per: 2, cursor:)
-
-    assert_response 200
-    assert_equal [oldest.id], order_ids
-    assert_nil response.parsed_body["next_cursor"]
-  end
-
   test "index: blank per and cursor mean the first page" do
     create_user_orders(11)
 
@@ -414,6 +403,89 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
 
     assert_response 400
     assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
+  end
+
+  test "index: no or unknown token gets 401" do
+    create_user_orders(1)
+
+    [nil, "nope"].each do |token|
+      get_orders(token:)
+
+      assert_response 401, token.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, token.inspect)
+    end
+  end
+
+  test "index: the old /users/:user_id/orders URL is gone" do
+    create_user_orders(1)
+
+    get "/users/#{@user.id}/orders", headers: { "Authorization" => "Bearer #{@token}" }
+
+    assert_response 404
+  end
+
+  test "index: lists in a fixed number of queries" do
+    [@event, create(:event, :published)].each { |event| create_list(:order, 2, event:, user_id: @user.id) }
+
+    # session lookup, user load, orders page
+    assert_queries_count(3) { get_orders }
+
+    assert_response 200
+    assert_equal 4, order_ids.size
+  end
+
+  # GET /orders/:id
+
+  test "show: the buyer's own order" do
+    order = create(:order, event: @event, user_id: @user.id, status: "paid", quantity: 2, amount_cents: 500,
+      created_at: Time.utc(2026, 12, 1, 10, 0, 0.123456r), expires_at: Time.utc(2026, 12, 1, 10, 15, 0.123456r),
+      paid_at: Time.utc(2026, 12, 1, 10, 5, 0.654321r),)
+
+    get_order order
+
+    assert_response 200
+    assert_equal({ "id" => order.id, "user_id" => @user.id, "event_id" => @event.id, "status" => "paid",
+      "amount_cents" => 500, "created_at" => "2026-12-01T10:00:00.123456Z", "quantity" => 2,
+      "expires_at" => "2026-12-01T10:15:00.123456Z", "paid_at" => "2026-12-01T10:05:00.654321Z",
+      "cancelled_at" => nil, }, response.parsed_body,)
+  end
+
+  test "show: another buyer's order or an unknown id gets 404" do
+    get_order create_pending_order
+    assert_response 200
+
+    other = create(:order, event: @event, user_id: create(:user).id)
+
+    [other, 0].each do |order|
+      get_order order
+
+      assert_response 404, order.inspect
+    end
+  end
+
+  test "show: no or unknown token gets 401" do
+    order = create_pending_order
+
+    [nil, "nope"].each do |token|
+      get_order(order, token:)
+
+      assert_response 401, token.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, token.inspect)
+    end
+  end
+
+  test "show: an organizer sees their own order but not a buyer's order on their event" do
+    organizer = create(:user, :organizer)
+    token = create(:session, user: organizer).token
+    event = create(:event, :published, organizer:)
+    own = create(:order, event:, user_id: organizer.id)
+    buyers = create(:order, event:, user_id: @user.id)
+
+    get_order(own, token:)
+    assert_response 200
+
+    get_order(buyers, token:)
+    assert_response 404
   end
 
   # POST /orders/:id/pay
@@ -721,11 +793,18 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   end
 
   # Oldest first, one minute apart.
-  def create_user_orders(count, user_id: 1, start: Time.utc(2026, 12, 1))
+  def create_user_orders(count, user_id: @user.id, start: Time.utc(2026, 12, 1))
     count.times.map { |i| create(:order, event: @event, user_id:, created_at: start + i.minutes) }
   end
 
-  def get_orders(user_id: 1, **params) = get("/users/#{user_id}/orders", params:)
+  def get_orders(token: @token, **params)
+    get "/orders", params:, headers: { "Authorization" => token && "Bearer #{token}" }.compact
+  end
+
+  # order is an Order or a raw id.
+  def get_order(order, token: @token)
+    get "/orders/#{order.try(:id) || order}", headers: { "Authorization" => token && "Bearer #{token}" }.compact
+  end
 
   def order_ids = response.parsed_body["orders"].map { _1["id"] }
 

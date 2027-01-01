@@ -2,6 +2,7 @@ class User < ApplicationRecord
   has_secure_password
   has_many :sessions, dependent: :destroy
   has_many :events, foreign_key: :organizer_id, inverse_of: :organizer
+  has_many :orders
 
   normalizes :email, with: -> { _1.strip.downcase }
 

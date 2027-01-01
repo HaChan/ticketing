@@ -31,7 +31,7 @@ class OrdersController < AuthenticatedController
   end
 
   def show
-    order = Order.find_by!(id: params[:id], user_id: current_user.id)
+    order = Order.find_by!(id: params[:id], user_id:)
     render json: order_detail_json(order)
   end
 

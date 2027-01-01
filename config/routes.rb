@@ -3,7 +3,10 @@ Rails.application.routes.draw do
 
   # root "posts#index"
   resources :orders, only: %i[create] do
-    post :pay, on: :member
+    member do
+      post :pay
+      post :cancel
+    end
   end
   resources :events, only: %i[index create show update] do
     member do

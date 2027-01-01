@@ -57,12 +57,24 @@ class Order < ApplicationRecord
       .update_all(status: :paid, paid_at: now, payment_ref:, updated_at: now) == 1
   end
 
-  def refund_or_cancel
-    return false unless paid? || pending?
+  def cancel!
+    release(:pending, status: :cancelled, cancelled_at: Time.current)
+  end
 
+  def refund_or_cancel
+    return release(:paid, status: :refunded) if paid?
+    return cancel! if pending?
+
+    false
+  end
+
+  private
+
+  def release(from, **changes)
     transaction do
-      changed = Order.where(id:, status:)
-        .update_all(status: paid? ? :refunded : :cancelled, updated_at: Time.current) == 1
+      # Event before order, the lock order mark_paid uses; the reverse deadlocks.
+      Event.where(id: event_id).lock("FOR NO KEY UPDATE").pluck(:id)
+      changed = Order.where(id:, status: from).update_all(**changes, updated_at: Time.current) == 1
       if changed
         Event.where(id: event_id)
           .update_all(["tickets_remaining = LEAST(capacity, tickets_remaining + ?)", quantity])

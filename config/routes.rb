@@ -6,6 +6,7 @@ Rails.application.routes.draw do
     member do
       post :pay
       post :cancel
+      post :refund
     end
   end
   resources :events, only: %i[index create show update] do

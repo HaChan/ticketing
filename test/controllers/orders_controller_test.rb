@@ -447,7 +447,7 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "id" => order.id, "user_id" => @user.id, "event_id" => @event.id, "status" => "paid",
       "amount_cents" => 500, "created_at" => "2026-12-01T10:00:00.123456Z", "quantity" => 2,
       "expires_at" => "2026-12-01T10:15:00.123456Z", "paid_at" => "2026-12-01T10:05:00.654321Z",
-      "cancelled_at" => nil, }, response.parsed_body,)
+      "cancelled_at" => nil, "refunded_at" => nil, }, response.parsed_body,)
   end
 
   test "show: another buyer's order or an unknown id gets 404" do
@@ -773,6 +773,169 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "cancelled", order.reload.status
   end
 
+  test "refund: paid order before the event starts is refunded and its tickets go back" do
+    freeze_time
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(status: "paid", quantity: 2, payment_ref: "ref_1")
+    refs = []
+
+    PaymentGateway::Fake.stub(:refund, ->(ref) { refs << ref }) { post_refund order }
+
+    assert_response 200
+    assert_equal({ "id" => order.id, "status" => "refunded", "refunded_at" => Time.current.utc.iso8601(6) },
+      response.parsed_body,)
+    assert_equal ["ref_1"], refs
+    order.reload
+    assert_equal [Time.current, Time.current], [order.refunded_at, order.refund_started_at]
+    assert_equal 7, @event.reload.tickets_remaining
+  end
+
+  test "refund: an already refunded order answers 200 with the same body and no second gateway call" do
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(status: "paid", quantity: 2, payment_ref: "ref_1")
+    refs = []
+
+    first, second = PaymentGateway::Fake.stub(:refund, ->(ref) { refs << ref }) do
+      2.times.map do
+        post_refund order
+        assert_response 200
+        response.parsed_body
+      end
+    end
+
+    assert_equal first, second
+    assert_equal ["ref_1"], refs
+    assert_equal 7, @event.reload.tickets_remaining
+  end
+
+  test "refund: an order refunded before refunded_at existed answers 200 with a null refunded_at" do
+    order = create_pending_order(status: "refunded", payment_ref: "ref_1")
+
+    post_refund order
+
+    assert_response 200
+    assert_equal({ "id" => order.id, "status" => "refunded", "refunded_at" => nil }, response.parsed_body)
+  end
+
+  test "refund: pending, cancelled or expired order gets 409 and keeps its tickets" do
+    @event.update!(tickets_remaining: 5)
+    refs = []
+
+    %w[pending cancelled expired].each do |status|
+      order = create_pending_order(status:, payment_ref: "ref_1")
+
+      PaymentGateway::Fake.stub(:refund, ->(ref) { refs << ref }) { post_refund order }
+
+      assert_response 409, status
+      assert_equal({ "error" => "order_not_refundable" }, response.parsed_body, status)
+      order.reload
+      assert_equal [status, nil, nil], [order.status, order.refunded_at, order.refund_started_at], status
+      assert_equal 5, @event.reload.tickets_remaining, status
+    end
+    assert_empty refs
+  end
+
+  test "refund: paid order on an event that has started gets 409, whether or not the event is cancelled" do
+    freeze_time
+    order = create_pending_order(status: "paid", payment_ref: "ref_1")
+    refs = []
+
+    ["published", "cancelled"].product([1.minute.ago, Time.current]).each do |status, starts_at|
+      label = "#{status} #{starts_at}"
+      @event.update_columns(status:, starts_at:, tickets_remaining: 5)
+
+      PaymentGateway::Fake.stub(:refund, ->(ref) { refs << ref }) { post_refund order }
+
+      assert_response 409, label
+      assert_equal({ "error" => "order_not_refundable" }, response.parsed_body, label)
+      order.reload
+      assert_equal ["paid", nil], [order.status, order.refund_started_at], label
+      assert_equal 5, @event.reload.tickets_remaining, label
+    end
+    assert_empty refs
+  end
+
+  test "refund: gateway unavailable gets 503, the order stays paid and the refund stays started" do
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(status: "paid", quantity: 2, payment_ref: "ref_1")
+
+    PaymentGateway::Fake.stub(:refund, ->(_) { raise PaymentGateway::Unavailable }) { post_refund order }
+
+    assert_response 503
+    assert_equal({ "error" => "payment_unavailable" }, response.parsed_body)
+    order.reload
+    assert_equal ["paid", nil], [order.status, order.refunded_at]
+    assert_not_nil order.refund_started_at
+    assert_equal 5, @event.reload.tickets_remaining
+  end
+
+  test "refund: a started refund finishes on retry even after the event starts" do
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(status: "paid", quantity: 2, payment_ref: "ref_1")
+    PaymentGateway::Fake.stub(:refund, ->(_) { raise PaymentGateway::Unavailable }) { post_refund order }
+    assert_response 503
+    @event.update_columns(starts_at: 1.minute.ago)
+    refs = []
+
+    PaymentGateway::Fake.stub(:refund, ->(ref) { refs << ref }) { post_refund order }
+
+    assert_response 200
+    assert_equal "refunded", response.parsed_body["status"]
+    assert_equal "refunded", order.reload.status
+    assert_equal 7, @event.reload.tickets_remaining
+    assert_equal ["ref_1"], refs
+  end
+
+  test "refund: gateway declines gets 409 refund_failed, records the reason, and a repeat doesn't call the gateway" do
+    @event.update!(tickets_remaining: 5)
+    order = create_pending_order(status: "paid", quantity: 2, payment_ref: "ref_1")
+    refs = []
+    decline = ->(ref) do
+      refs << ref
+      raise PaymentGateway::Declined, "charge disputed"
+    end
+
+    PaymentGateway::Fake.stub(:refund, decline) do
+      2.times do
+        post_refund order
+
+        assert_response 409
+        assert_equal({ "error" => "refund_failed" }, response.parsed_body)
+      end
+    end
+
+    order.reload
+    assert_equal ["paid", "charge disputed"], [order.status, order.refund_error]
+    assert_equal 5, @event.reload.tickets_remaining
+    assert_equal ["ref_1"], refs
+  end
+
+  test "refund: another buyer's order or an unknown id gets 404" do
+    post_refund create_pending_order(status: "paid", payment_ref: "ref_1")
+    assert_response 200, "control: the buyer's own order is refundable"
+    other = create_pending_order(user_id: create(:user).id, status: "paid", payment_ref: "ref_2")
+
+    [other, 0].each do |order|
+      post_refund order
+
+      assert_response 404, order.inspect
+    end
+    other.reload
+    assert_equal ["paid", nil], [other.status, other.refund_started_at]
+  end
+
+  test "refund: no or unknown auth token gets 401" do
+    order = create_pending_order(status: "paid", payment_ref: "ref_1")
+
+    [nil, "nope"].each do |auth|
+      post_refund(order, auth:)
+
+      assert_response 401, auth.inspect
+      assert_equal({ "error" => "unauthorized" }, response.parsed_body, auth.inspect)
+    end
+    assert_equal "paid", order.reload.status
+  end
+
   private
 
   def new_key = SecureRandom.uuid
@@ -790,6 +953,11 @@ class OrdersControllerTest < ActionDispatch::IntegrationTest
   def post_cancel(order, auth: @token)
     headers = { "Authorization" => auth && "Bearer #{auth}" }.compact
     post "/orders/#{order.try(:id) || order}/cancel", headers:, as: :json
+  end
+
+  def post_refund(order, auth: @token)
+    headers = { "Authorization" => auth && "Bearer #{auth}" }.compact
+    post "/orders/#{order.try(:id) || order}/refund", headers:, as: :json
   end
 
   # Oldest first, one minute apart.

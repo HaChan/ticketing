@@ -21,6 +21,18 @@ class Order < ApplicationRecord
         .pluck(Arel.sql "d.day, COALESCE(total_cents, 0)").to_h
     end
 
+    # Stamps the refund marker on paid orders not yet stamped, so the first stamp is kept.
+    def start_refunds
+      now = Time.current
+      where(status: :paid, refund_started_at: nil).update_all(refund_started_at: now, updated_at: now)
+    end
+
+    # ponytail: loads every stuck order at once; batch on refund_started_at if a backlog ever gets big.
+    # Literal 'paid' and no ORDER BY so the partial index orders_paid_refund_started_at applies.
+    def stuck_refunds
+      where("orders.status = 'paid'").where(refund_error: nil).where(refund_started_at: ..15.minutes.ago)
+    end
+
     def page_by_offset(user_id, page: 1, per: 10)
       where(user_id:).order(created_at: :desc, id: :desc)
         .limit(per).offset((page-1)*per)
@@ -63,11 +75,19 @@ class Order < ApplicationRecord
 
   def expire! = release(:pending, status: :expired)
 
-  def refund_or_cancel
-    return release(:paid, status: :refunded) if paid?
-    return cancel! if pending?
+  # A started refund always finishes, even after the event starts.
+  def refundable?
+    paid? && (refund_started_at? || event.starts_at.future?)
+  end
 
-    false
+  def start_refund = Order.where(id:).start_refunds
+
+  def mark_refunded
+    release(:paid, status: :refunded, refunded_at: Time.current)
+  end
+
+  def fail_refund(reason)
+    Order.where(id:, status: :paid).update_all(refund_error: reason, updated_at: Time.current)
   end
 
   private

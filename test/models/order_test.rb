@@ -11,36 +11,38 @@ class OrderTest < ActiveSupport::TestCase
     User.delete_all
   end
 
-  test "refund_or_cancel on a stale copy releases the ticket only once" do
+  test "mark_refunded on a stale copy releases the tickets once and sets refunded_at" do
+    freeze_time
     event = create(:event, capacity: 10, tickets_remaining: 5)
-    order = create(:order, event:, status: "paid")
+    order = create(:order, event:, status: "paid", quantity: 3)
     a = Order.find(order.id)
     b = Order.find(order.id)
 
-    assert_equal true, a.refund_or_cancel
-    assert_equal false, b.refund_or_cancel
-    assert_equal "refunded", order.reload.status
-    assert_equal 6, event.reload.tickets_remaining
+    assert_equal true, a.mark_refunded
+    assert_equal false, b.mark_refunded
+    order.reload
+    assert_equal ["refunded", Time.current], [order.status, order.refunded_at]
+    assert_equal 8, event.reload.tickets_remaining
   end
 
-  test "refund_or_cancel at full stock cancels the order and keeps stock at capacity" do
+  test "mark_refunded on a pending order returns false and changes nothing" do
+    event = create(:event, capacity: 10, tickets_remaining: 5)
+    order = create(:order, event:, quantity: 2)
+
+    assert_equal false, order.mark_refunded
+    assert_equal "pending", order.reload.status
+    assert_equal 5, event.reload.tickets_remaining
+  end
+
+  test "cancel! at full stock keeps stock at capacity" do
     freeze_time
     event = create(:event, capacity: 10, tickets_remaining: 10)
     order = create(:order, event:, status: "pending")
 
-    assert_equal true, order.refund_or_cancel
+    assert_equal true, order.cancel!
     assert_equal "cancelled", order.reload.status
     assert_equal Time.current, order.cancelled_at
     assert_equal 10, event.reload.tickets_remaining
-  end
-
-  test "refund_or_cancel returns the order's quantity" do
-    event = create(:event, capacity: 10, tickets_remaining: 5)
-    order = create(:order, event:, status: "paid", quantity: 3)
-
-    assert_equal true, order.refund_or_cancel
-    assert_equal "refunded", order.reload.status
-    assert_equal 8, event.reload.tickets_remaining
   end
 
   test "cancel! on a stale copy releases the tickets once" do
@@ -66,10 +68,6 @@ class OrderTest < ActiveSupport::TestCase
 
   test "cancel! waits behind a pay's event lock and doesn't deadlock" do
     assert_waits_behind_pay(&:cancel!)
-  end
-
-  test "refund_or_cancel waits behind a pay's event lock and doesn't deadlock" do
-    assert_waits_behind_pay(&:refund_or_cancel)
   end
 
   test "an expired order can't be paid" do

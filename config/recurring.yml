@@ -19,3 +19,6 @@ production:
   expire_orders:
     class: ExpireOrdersJob
     schedule: every minute
+  finish_stuck_refunds:
+    class: FinishStuckRefundsJob
+    schedule: every 5 minutes

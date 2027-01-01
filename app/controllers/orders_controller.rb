@@ -18,7 +18,6 @@ class OrdersController < AuthenticatedController
   rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
   def index
-    user_id = current_user.id
     owner = user_id.to_s # a String, so cursors issued under /users/:user_id/orders still verify
     cursor = decode_cursor(:orders_cursor, params[:cursor], owner:)
     return render json: { error: "invalid_per_page" }, status: :bad_request unless per
@@ -112,5 +111,9 @@ class OrdersController < AuthenticatedController
 
   def create_params
     params.permit(:event_id, :quantity)
+  end
+
+  def user_id
+    current_user.id
   end
 end

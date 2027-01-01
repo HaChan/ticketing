@@ -4,26 +4,6 @@ class Order < ApplicationRecord
     pending: "pending", paid: "paid", refunded: "refunded", cancelled: "cancelled", expired: "expired",
   }, validate: true
   class << self
-    def expire_due(batch_size: 100)
-      now = Time.current
-      expired = 0
-      loop do
-        count = transaction do
-          # Literal 'pending' so the partial index orders_pending_expires_at applies.
-          due = where("orders.status = 'pending'").where("orders.expires_at <= ?", now)
-          # Events before orders, the lock order of release and mark_paid. SKIP LOCKED never waits, so
-          # concurrent runs split the work.
-          # ponytail: a constantly busy event can be skipped for a few runs; its holds are never lost.
-          event_ids = Event.where(id: due.select(:event_id)).limit(batch_size)
-            .lock("FOR NO KEY UPDATE SKIP LOCKED").pluck(:id)
-          due.where(event_id: event_ids).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").to_a.count(&:expire!)
-        end
-        break expired if count.zero?
-
-        expired += count
-      end
-    end
-
     def daily_revenue(event_id, since: 30, time_zone: Time.zone)
       end_date = Time.current.in_time_zone(time_zone)
       start_date = (end_date - since.days).beginning_of_day

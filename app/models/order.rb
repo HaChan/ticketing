@@ -61,6 +61,8 @@ class Order < ApplicationRecord
     release(:pending, status: :cancelled, cancelled_at: Time.current)
   end
 
+  def expire! = release(:pending, status: :expired)
+
   def refund_or_cancel
     return release(:paid, status: :refunded) if paid?
     return cancel! if pending?

@@ -1,6 +1,8 @@
 require "test_helper"
 
 class OrderTest < ActiveSupport::TestCase
+  include LockHelpers
+
   self.use_transactional_tests = false
 
   teardown do
@@ -70,6 +72,16 @@ class OrderTest < ActiveSupport::TestCase
     assert_waits_behind_pay(&:refund_or_cancel)
   end
 
+  test "an expired order can't be paid" do
+    order = create(:order, expires_at: 1.minute.ago)
+    order.expire!
+
+    assert_equal false, Order.find(order.id).mark_paid("ref_late")
+    assert_equal "expired", order.reload.status
+    assert_nil order.payment_ref
+  end
+
+
   private
 
   # Takes the locks in mark_paid's order (event, then order) and runs the block on the same order in between.
@@ -90,29 +102,5 @@ class OrderTest < ActiveSupport::TestCase
   ensure
     go&.set
     [pay, cancel].compact.each(&:join)
-  end
-
-  # Returns once the thread holds the event lock; it pays the order after `go` is set.
-  def pay_holding_event_lock(order, go)
-    locked = Concurrent::Event.new
-    thread = in_thread do
-      Order.transaction do
-        Event.where(id: order.event_id).lock("FOR SHARE").pluck(:id)
-        locked.set
-        go.wait(5)
-        Order.where(id: order.id, status: "pending").update_all(status: "paid")
-      end
-    end
-    assert locked.wait(5), "pay never locked the event"
-    thread
-  end
-
-  # The thread's value is the block's result, or the error it raised.
-  def in_thread
-    Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection { yield }
-    rescue StandardError => e
-      e
-    end
   end
 end

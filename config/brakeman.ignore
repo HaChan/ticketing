@@ -1,0 +1,17 @@
+{
+  "ignored_warnings": [
+    {
+      "warning_type": "Mass Assignment",
+      "warning_code": 105,
+      "fingerprint": "5928500cb2aee33924ee926c7031d687d52b6975e1c516257f98e2e812397592",
+      "check_name": "PermitAttributes",
+      "message": "Potentially dangerous key allowed for mass assignment",
+      "file": "app/controllers/signups_controller.rb",
+      "line": 17,
+      "code": "params.permit(:email, :password, :role)",
+      "confidence": "Medium",
+      "note": "FR-AUTH-1: signup takes the role. User's role enum has only buyer and organizer, with validate: true, so no privileged role can be chosen."
+    }
+  ],
+  "brakeman_version": "8.1.1"
+}

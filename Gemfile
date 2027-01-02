@@ -50,3 +50,5 @@ gem "dotenv", "~> 3.2", groups: [:development, :test]
 gem "minitest-mock", "~> 5.27", group: :test
 
 gem "ruby_llm", "= 2.3.0"
+
+gem "bundler-audit", "~> 0.9.3", groups: [:development, :test], require: false

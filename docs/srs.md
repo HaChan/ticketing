@@ -164,7 +164,7 @@ Data requirements:
 - **NFR-REL-3:** Jobs retry transient errors with backoff. A permanent error marks the record as failed, with a reason, and is never retried silently forever.
 - **NFR-PERF-1:** List endpoints use keyset pagination. There is no `OFFSET` on user-facing lists.
 - **NFR-PERF-2:** No N+1 queries on list endpoints, checked with `strict_loading` or a query-count test.
-- **NFR-PERF-3:** New hot queries (event list, organizer events, the expiry scan) each have an index, and `EXPLAIN` is checked in the PR. The index lab's conventions apply.
+- **NFR-PERF-3:** New hot queries behind an endpoint (event list, organizer events) each have an index, and `EXPLAIN` is checked in the PR. The index lab's conventions apply. Queries only a job runs (the expiry scan, the AI budget sum) get no index: a background job can afford the scan, and an index costs every write to its table.
 - **NFR-OBS-1:**
   - Request ids in the logs.
   - Jobs log their outcome.

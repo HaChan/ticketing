@@ -3,6 +3,7 @@ class User < ApplicationRecord
   has_many :sessions, dependent: :destroy
   has_many :events, foreign_key: :organizer_id, inverse_of: :organizer
   has_many :orders
+  has_many :ai_requests
 
   normalizes :email, with: -> { _1.strip.downcase }
 

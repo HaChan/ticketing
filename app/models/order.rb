@@ -21,6 +21,16 @@ class Order < ApplicationRecord
         .pluck(Arel.sql "d.day, COALESCE(total_cents, 0)").to_h
     end
 
+    def sales_facts(event_id, since:, time_zone:)
+      days = daily_revenue(event_id, since:, time_zone:).transform_keys(&:iso8601)
+      total = days.values.sum
+      {
+        "time_zone" => time_zone.tzinfo.name, "since" => since, "daily_revenue" => days, "total_cents" => total,
+        "best_day" => days.max_by { |_, cents| cents }.first, "no_sales_days" => days.values.count(0),
+        "average_cents" => Rational(total, days.size).round,
+      }
+    end
+
     def start_refunds
       now = Time.current
       where(status: :paid, refund_started_at: nil).update_all(refund_started_at: now, updated_at: now)

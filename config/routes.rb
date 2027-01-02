@@ -14,8 +14,10 @@ Rails.application.routes.draw do
       post :publish
       post :cancel
       get :sales_report
+      post "sales_report/summary", action: :sales_summary
     end
   end
+  resources :ai_requests, only: :show
   post "signup", to: "signups#create"
   resource :session, only: %i[create destroy]
   get "me", to: "me#show"

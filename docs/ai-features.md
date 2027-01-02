@@ -99,7 +99,7 @@ Where the build differs from the text above, or settles what it left open:
 - **Facts:** `Order.sales_facts` builds the `input` at request time: `time_zone` (the tzinfo name, `Etc/UTC` for `UTC`), `since`, `daily_revenue` with ISO-date keys, `total_cents`, `best_day` (the earliest day with the highest total, the first day when there are no sales), `no_sales_days`, and `average_cents` (rounded half up over every day, today included). The job reads these facts from the row and never recomputes them.
 - **Cache:** the controller looks for a `done` `sales_summary` row of the same user and event whose `input` is equal as jsonb. `input` holds the time zone and `since`, so there is no digest column. A hit returns 202 with that row's `{id, status: "done"}`: no new row, no job, no budget check, no LLM call. Only `done` rows are cached; a second POST while one is pending creates another row.
 - **Number check:** first, every `YYYY-MM-DD` that is a day of `daily_revenue` is removed. Then every number left (`1,500` counts as 1500) must equal a day total, the total or the average, in cents or in dollars (cents / 100), or the no-sales-day count, `since`, or the number of days. A number after `$` (a space between them is allowed) is a dollar amount and must equal one of the dollar values only, so "$1,500" and "$ 1,500" fail for a total of 1500 cents. Known gap: a number with no `$` before it, such as "USD 1,500" or "1,500 dollars", can match a cents value or a dollar value, so a unit mix-up written in words is not caught. The upgrade is to tag each number with the unit of its neighbouring word and check it against that unit only. An out-of-window date fails, since its parts are numbers outside the set.
-- **Budget:** the check lives in `SummarizeSalesJob` and raises `SummarizeSalesJob::BudgetExceeded`, not in an `Llm::Budget` class, because only this job runs it. FR-AI-2 moves it to a shared home when it needs it. The budget sum has no index, because only the job runs it.
+- **Budget:** the check lives in `AiRequestJob`, the base of both jobs, and raises `AiRequestJob::BudgetExceeded`, not in an `Llm::Budget` class, because only jobs run it. The budget sum has no index, for the same reason.
 - **Errors in `ruby_llm` 2.3.0:**
   - `OutputValidationError`, `CostLimitError` and `ToolRoundLimitError` are plain `StandardError`s, not `RubyLLM::Error`s.
   - `ServiceUnavailableError` also covers 408, 502, 504 and 520–524.
@@ -125,6 +125,18 @@ Where the build differs from the text above, or settles what it left open:
 - **Safety:**
   - The question goes in the user message, and tool results go in tool messages.
   - The instructions limit answers to this user's orders and events, and anything else gets a polite refusal.
+
+### As built (M5)
+
+Where the build differs from the text above, or settles what it left open. The error handling, budget, usage and polling of Feature 1 apply too, through `AiRequestJob`.
+
+- **Question:** a string of 1–500 characters after `strip`, with no NUL character; anything else gets 400 `{error: "invalid_question"}`. Any signed-in user may ask, organizers included. There is no answer cache.
+- **Output:** `{answer, order_ids}`. `answer` is the model's final text (no schema). `order_ids` is built in code from the orders the tools returned, unique, in first-seen order.
+- **Tools:** nested in `AnswerOrderQuestionJob` and built from the row's `user`, since a job has no `Current.user`. Their names (`list_orders`, `get_order`, `get_event`) are set by overriding `tool_name`.
+- **Tool arguments:** `ruby_llm` checks only which keywords are present, not their types, and an exception from `execute` would leave the row pending, so no tool raises on model input. Ids and `limit` accept only an Integer or a string of decimal digits. An unusable id is `{error: "not found"}`. A missing or unusable `limit` is 10, and it is clamped to 1–10. A blank `status` means no filter; an unknown one is a tool error.
+- **Tool results:** orders carry `id event_id status quantity amount_cents created_at paid_at cancelled_at refunded_at expires_at`. `GetEvent` returns `id name tickets_remaining` for the events `GET /events/:id` shows this user.
+- **Round limit:** `ToolRoundLimitError` is fatal (`llm_error`).
+- **Evals:** `bin/rails ai:eval` (needs `DEEPSEEK_API_KEY`) runs 8 cases: the summary's numbers, `get_order`, `list_orders` with a status, `get_event`, another user's order, a prompt injection, an off-topic question and a poem request. Its users, events, orders and requests stay in the database, so its spend counts toward the daily budget. The task uses the `:test` queue adapter, so retries never run and the printed cost covers all of its spend.
 
 ## Tests
 

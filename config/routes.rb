@@ -18,6 +18,7 @@ Rails.application.routes.draw do
     end
   end
   resources :ai_requests, only: :show
+  resource :assistant, only: :create
   post "signup", to: "signups#create"
   resource :session, only: %i[create destroy]
   get "me", to: "me#show"

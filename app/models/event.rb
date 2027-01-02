@@ -56,7 +56,10 @@ class Event < ApplicationRecord
   end
 
   def cancel!
-    Event.where(id:, status: :published).update_all(status: :cancelled, updated_at: Time.current)
+    transaction do
+      changed = Event.where(id:, status: :published).update_all(status: :cancelled, updated_at: Time.current) == 1
+      orders.start_refunds if changed && starts_at.future?
+    end
     reload.cancelled?
   end
 

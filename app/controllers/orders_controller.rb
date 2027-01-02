@@ -15,6 +15,12 @@ class OrdersController < AuthenticatedController
     PaymentGateway::Unavailable => [503, "payment_unavailable"],
   }.freeze
 
+  REFUND_ERRORS = {
+    RefundOrder::NotRefundable => [409, "order_not_refundable"],
+    RefundOrder::Failed => [409, "refund_failed"],
+    PaymentGateway::Unavailable => [503, "payment_unavailable"],
+  }.freeze
+
   rate_limit to: 10, within: 1.minute, by: -> { Current.user.id }, only: :create
 
   def index
@@ -67,6 +73,14 @@ class OrdersController < AuthenticatedController
     render json: { id: order.id, status: order.status, cancelled_at: order.cancelled_at.utc.iso8601(6) }
   end
 
+  def refund
+    order = RefundOrder.(order: current_user.orders.find(params[:id]))
+    render json: { id: order.id, status: order.status, refunded_at: order.refunded_at&.utc&.iso8601(6) }
+  rescue *REFUND_ERRORS.keys => e
+    status, code = REFUND_ERRORS.fetch(e.class)
+    render json: { error: code }, status:
+  end
+
   private
 
   def find_key(req_key)
@@ -105,6 +119,7 @@ class OrdersController < AuthenticatedController
       expires_at: order.expires_at&.utc&.iso8601(6),
       paid_at: order.paid_at&.utc&.iso8601(6),
       cancelled_at: order.cancelled_at&.utc&.iso8601(6),
+      refunded_at: order.refunded_at&.utc&.iso8601(6),
     )
   end
 

@@ -73,7 +73,7 @@ class PayOrderTest < ActiveSupport::TestCase
 
   test "order cancelled during the charge loses" do
     charge = ->(**) do
-      Order.find(@order.id).refund_or_cancel
+      Order.find(@order.id).cancel!
       "ref_cancelled"
     end
 

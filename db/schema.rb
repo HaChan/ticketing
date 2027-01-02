@@ -10,9 +10,28 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2027_01_01_130000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "ai_requests", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "event_id"
+    t.string "kind", null: false
+    t.jsonb "input", null: false
+    t.string "status", default: "pending", null: false
+    t.jsonb "output"
+    t.string "error"
+    t.integer "input_tokens", default: 0, null: false
+    t.integer "output_tokens", default: 0, null: false
+    t.bigint "cost_microusd", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["event_id"], name: "index_ai_requests_on_event_id"
+    t.index ["user_id"], name: "index_ai_requests_on_user_id"
+    t.check_constraint "kind::text = ANY (ARRAY['sales_summary'::character varying, 'order_question'::character varying]::text[])", name: "ai_requests_kind_check"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'done'::character varying, 'failed'::character varying]::text[])", name: "ai_requests_status_check"
+  end
 
   create_table "events", force: :cascade do |t|
     t.string "name", null: false
@@ -106,6 +125,8 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_130000) do
     t.check_constraint "role::text = ANY (ARRAY['buyer'::character varying, 'organizer'::character varying]::text[])", name: "users_role_check"
   end
 
+  add_foreign_key "ai_requests", "events"
+  add_foreign_key "ai_requests", "users"
   add_foreign_key "events", "users", column: "organizer_id"
   add_foreign_key "order_keys", "orders"
   add_foreign_key "orders", "events"

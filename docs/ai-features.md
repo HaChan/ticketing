@@ -90,6 +90,29 @@ There is one row per user request, shared by both features. Columns:
 
   This is the check that catches made-up numbers. If a retried answer still fails, `ruby_llm` raises `OutputValidationError` and the request is marked failed.
 
+### As built (M4)
+
+Where the build differs from the text above, or settles what it left open:
+
+- **Config:** the initializer also sets `config.deepseek_protocol = :responses`. DeepSeek's default, Chat Completions, raises `ArgumentError` whenever a schema is set.
+- **`since`:** a whole number of days, 1–90, default 30; anything else (`0`, `91`, `1.5`, `0x1f`) gets 400 `{error: "invalid_since"}`. The window runs from `since` days ago to today, so it has `since + 1` days.
+- **Facts:** `Order.sales_facts` builds the `input` at request time: `time_zone` (the tzinfo name, `Etc/UTC` for `UTC`), `since`, `daily_revenue` with ISO-date keys, `total_cents`, `best_day` (the earliest day with the highest total, the first day when there are no sales), `no_sales_days`, and `average_cents` (rounded half up over every day, today included). The job reads these facts from the row and never recomputes them.
+- **Cache:** the controller looks for a `done` `sales_summary` row of the same user and event whose `input` is equal as jsonb. `input` holds the time zone and `since`, so there is no digest column. A hit returns 202 with that row's `{id, status: "done"}`: no new row, no job, no budget check, no LLM call. Only `done` rows are cached; a second POST while one is pending creates another row.
+- **Number check:** first, every `YYYY-MM-DD` that is a day of `daily_revenue` is removed. Then every number left (`1,500` counts as 1500) must equal a day total, the total or the average, in cents or in dollars (cents / 100), or the no-sales-day count, `since`, or the number of days. A number after `$` (a space between them is allowed) is a dollar amount and must equal one of the dollar values only, so "$1,500" and "$ 1,500" fail for a total of 1500 cents. Known gap: a number with no `$` before it, such as "USD 1,500" or "1,500 dollars", can match a cents value or a dollar value, so a unit mix-up written in words is not caught. The upgrade is to tag each number with the unit of its neighbouring word and check it against that unit only. An out-of-window date fails, since its parts are numbers outside the set.
+- **Budget:** the check lives in `SummarizeSalesJob` and raises `SummarizeSalesJob::BudgetExceeded`, not in an `Llm::Budget` class, because only this job runs it. FR-AI-2 moves it to a shared home when it needs it. The budget sum has no index, because only the job runs it.
+- **Errors in `ruby_llm` 2.3.0:**
+  - `OutputValidationError`, `CostLimitError` and `ToolRoundLimitError` are plain `StandardError`s, not `RubyLLM::Error`s.
+  - `ServiceUnavailableError` also covers 408, 502, 504 and 520–524.
+  - Every `RubyLLM::Error` other than the five retryable ones is fatal, including 403 (`ForbiddenError`) and `ContentFilterError`, so no request stays pending on an unlisted provider error.
+  - `ConfigurationError` (a missing API key) and `ModelNotFoundError` (an unknown model) are plain `StandardError`s too, raised by `RubyLLM.chat` inside `perform`. The job lists both as fatal, so they fail the request as `llm_error`.
+  - The job declares `discard_on` (the fatal errors) before `retry_on` (the retryable ones). ActiveJob checks the last declared handler first, so `retry_on` wins for the five retryable classes.
+  - `with_tool_options(cost: 0.01)` also stops the validation retry: a first answer costing $0.01 or more raises `CostLimitError` before the retry.
+- **Non-object answer:** `ruby_llm` checks that the answer is a JSON object only for class validators, not for a callable one. `output_errors` therefore rejects any answer that is not a Hash first, so an array or a bare value is sent back once and then fails as `invalid_output`.
+- **Error codes:** a failed request stores `budget_exceeded`, `invalid_output` (`OutputValidationError`) or `llm_error` (everything else, including exhausted retries and `CostLimitError`). The job logs the error class and message.
+- **Usage:** tokens and cost are stored on `done` and on every failure after the chat ran, `invalid_output` included. `chat.cost.total` and `chat.tokens` add up both attempts of a validation retry. Shortcut: when a retryable error follows a rejected answer in the same attempt, `retry_on` starts a new chat and that answer's spend is lost. `cost: 0.01` caps one attempt, and 429, 5xx and connection errors aren't billed, so the undercount is at most $0.01 per retried request. Upgrade path: add the usage to the row in a `rescue` around `ask`, and make `mark_failed` add to it, not overwrite it.
+- **Polling:** `GET /ai_requests/:id` returns exactly `{id, status, output, error}`.
+- **Thinking:** `with_thinking(false)` on the Responses protocol sends no `reasoning` field. Confirm on the first live call that DeepSeek then skips thinking.
+
 ## Feature 2: Order support assistant
 
 - **Endpoint:** `POST /assistant` with `{question}`, for the signed-in buyer.

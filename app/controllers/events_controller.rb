@@ -3,6 +3,7 @@ class EventsController < AuthenticatedController
 
   skip_before_action :require_authentication, only: %i[index show]
   before_action :resume_session, only: :show
+  rate_limit to: 5, within: 1.minute, by: -> { Current.user.id }, only: :sales_summary
 
   def create
     return render json: { error: "forbidden" }, status: :forbidden unless current_user.organizer?
@@ -46,10 +47,28 @@ class EventsController < AuthenticatedController
 
   def sales_report
     event = current_user.events.find(params[:id])
-    time_zone = ActiveSupport::TimeZone[params[:time_zone].presence || event.time_zone]
+    time_zone = report_time_zone(event)
     return head :bad_request unless time_zone
 
     render json: Order.daily_revenue(event.id, time_zone:)
+  end
+
+  def sales_summary
+    event = current_user.events.find(params[:id])
+    time_zone = report_time_zone(event)
+    return head :bad_request unless time_zone
+
+    since = summary_since
+    return render json: { error: "invalid_since" }, status: :bad_request unless since
+
+    input = Order.sales_facts(event.id, since:, time_zone:)
+    summaries = current_user.ai_requests.sales_summary.where(event:)
+    ai_request = summaries.done.find_by("input = ?::jsonb", input.to_json)
+    unless ai_request
+      ai_request = summaries.create!(input:)
+      SummarizeSalesJob.perform_later(ai_request_id: ai_request.id)
+    end
+    render json: ai_request.slice(:id, :status), status: :accepted
   end
 
   def index
@@ -66,6 +85,16 @@ class EventsController < AuthenticatedController
   end
 
   private
+
+  def report_time_zone(event)
+    time_zone = params[:time_zone].presence || event.time_zone
+    ActiveSupport::TimeZone[time_zone] if time_zone.is_a?(String)
+  end
+
+  def summary_since
+    since = params.fetch(:since, "30").to_s
+    since.to_i if since.match?(/\A\d+\z/) && since.to_i.in?(1..90)
+  end
 
   def event_params
     params.permit(:name, :description, :venue, :starts_at, :time_zone, :price_cents, :capacity)

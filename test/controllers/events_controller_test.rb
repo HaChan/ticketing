@@ -672,6 +672,176 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "error" => "invalid_per_page" }, response.parsed_body)
   end
 
+  test "summary create returns 202 with a pending request and enqueues the job" do
+    create_order amount_cents: 500, at: 2.days.ago
+    create_order amount_cents: 700, at: 2.days.ago
+    create_order amount_cents: 300, at: Time.current
+
+    post_summary
+
+    assert_response 202
+    id = response.parsed_body["id"]
+    assert_equal({ "id" => id, "status" => "pending" }, response.parsed_body)
+    request = AiRequest.find(id)
+    assert_equal [@event.organizer, @event, "sales_summary"], [request.user, request.event, request.kind]
+    assert_equal [1500, "2026-12-26", 30], request.input.values_at("total_cents", "best_day", "since")
+    assert_enqueued_with(job: SummarizeSalesJob, args: [{ ai_request_id: id }])
+  end
+
+  test "summary honours since and time_zone" do
+    event = create(:event, time_zone: "Asia/Ho_Chi_Minh")
+
+    post_summary event, since: 7
+
+    assert_response 202
+    input = AiRequest.find(response.parsed_body["id"]).input
+    assert_equal 8, input["daily_revenue"].size
+    assert_equal "Asia/Ho_Chi_Minh", input["time_zone"]
+
+    post_summary event, since: 7, time_zone: "UTC"
+
+    assert_response 202
+    assert_equal "Etc/UTC", AiRequest.find(response.parsed_body["id"]).input["time_zone"]
+  end
+
+  test "a done summary with the same input is returned without a new row, job or LLM call" do
+    create_order amount_cents: 1500, at: 2.days.ago
+    token = create(:session, user: @event.organizer).token
+    stub_replies({ summary: "Sales reached 1500 cents.", best_day: "2026-12-26", total_cents: 1500 }.to_json,
+      cost: 0.001,)
+
+    post_summary token: token
+
+    assert_response 202
+    id = response.parsed_body["id"]
+    perform_enqueued_jobs
+
+    assert_no_difference -> { AiRequest.count } do
+      assert_no_enqueued_jobs { post_summary token: token }
+    end
+
+    assert_response 202
+    assert_equal({ "id" => id, "status" => "done" }, response.parsed_body)
+    assert_llm_requests 1
+
+    post_summary token: token, time_zone: "Asia/Ho_Chi_Minh"
+
+    assert_response 202
+    assert_not_equal id, response.parsed_body["id"]
+    assert_equal "pending", response.parsed_body["status"]
+
+    create_order amount_cents: 100, at: Time.current
+    post_summary token: token
+
+    assert_response 202
+    assert_not_equal id, response.parsed_body["id"]
+    assert_equal "pending", response.parsed_body["status"]
+  end
+
+  test "summary 404 for another organizer, a buyer or an unknown id, even with a bad time_zone or since" do
+    owner = create(:session, user: @event.organizer).token
+
+    post_summary token: owner
+
+    assert_response 202
+
+    bad = [{}, { time_zone: "Mars/Olympus_Mons" }, { since: "abc" }]
+    [create(:user, :organizer), create(:user)].each do |user|
+      token = create(:session, user:).token
+      bad.each do |params|
+        row = "#{user.role} #{params}"
+
+        post_summary token: token, **params
+
+        assert_response 404, row
+        assert_empty response.body, row
+      end
+    end
+
+    bad.each do |params|
+      post_summary Event.new(id: 0), token: owner, **params
+
+      assert_response 404, params.inspect
+      assert_empty response.body, params.inspect
+    end
+  end
+
+  test "an array time_zone is 400 on the report and the summary" do
+    token = create(:session, user: @event.organizer).token
+    headers = { "Authorization" => "Bearer #{token}" }
+    post_summary token: token
+
+    assert_response 202
+
+    get("/events/#{@event.id}/sales_report?time_zone[]=x", headers:)
+
+    assert_response 400
+
+    post("/events/#{@event.id}/sales_report/summary?time_zone[]=x", headers:)
+
+    assert_response 400
+  end
+
+  test "summary 400 for an unknown time_zone, and invalid_since for a bad since" do
+    token = create(:session, user: @event.organizer).token
+
+    [90, 1].each do |since|
+      post_summary token: token, since: since
+
+      assert_response 202, since.to_s
+    end
+
+    post_summary token: token, time_zone: "Mars/Olympus_Mons"
+
+    assert_response 400
+    assert_empty response.body
+
+    %w[0 91 abc 1.5 0x1f].each do |since|
+      ApplicationController.cache_store.clear
+
+      post_summary token: token, since: since
+
+      assert_response 400, since
+      assert_equal({ "error" => "invalid_since" }, response.parsed_body, since)
+    end
+  end
+
+  test "summary without a token gets 401" do
+    post_summary
+
+    assert_response 202
+
+    post_summary token: nil
+
+    assert_response 401
+    assert_equal({ "error" => "unauthorized" }, response.parsed_body)
+  end
+
+  test "the 6th summary in a minute gets 429, per user" do
+    token = create(:session, user: @event.organizer).token
+    other = create(:event)
+
+    5.times do
+      post_summary token: token
+
+      assert_response 202
+    end
+
+    post_summary token: token
+
+    assert_response 429
+    assert_equal({ "error" => "rate_limited" }, response.parsed_body)
+
+    post_summary other
+
+    assert_response 202
+
+    travel 61.seconds
+    post_summary token: token
+
+    assert_response 202
+  end
+
   private
 
   def valid_params
@@ -692,6 +862,11 @@ class EventsControllerTest < ActionDispatch::IntegrationTest
   def get_report(event = @event, token: create(:session, user: event.organizer).token, **params)
     headers = token ? { "Authorization" => "Bearer #{token}" } : {}
     get "/events/#{event.id}/sales_report", params:, headers:
+  end
+
+  def post_summary(event = @event, token: create(:session, user: event.organizer).token, **params)
+    headers = token ? { "Authorization" => "Bearer #{token}" } : {}
+    post "/events/#{event.id}/sales_report/summary?#{params.to_query}", headers:
   end
 
   def get_event(event, token: nil)

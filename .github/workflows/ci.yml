@@ -72,4 +72,4 @@ jobs:
           DATABASE_HOST: localhost
           DATABASE_USER: postgres
           DATABASE_PASS: postgres
-        run: bin/rails db:test:prepare test
+        run: bin/rails db:test:prepare && bin/rails test
